@@ -1,0 +1,20 @@
+# Reverse-engineering inputs (official APK, decompiled code, app data) are never committed
+re/
+tools/jadx/
+tools/jadx.zip
+
+# Build / IDE
+.gradle/
+build/
+.idea/
+*.iml
+local.properties
+.kotlin/
+captures/
+
+# Logs
+*.log
+
+# Internal agent briefs
+android/UI_BRIEF.md
+android/ANIM_BRIEF.md

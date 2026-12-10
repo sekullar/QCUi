@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- QCY ürün görselleri yalnızca HTTP üzerinden sunuluyor (HTTPS el sıkışması başarısız). Sadece bu alan adlarına izin ver. -->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">img.qcymall.com</domain>
+        <domain includeSubdomains="false">qcyimg.qcymall.com</domain>
+    </domain-config>
+</network-security-config>
