@@ -247,10 +247,12 @@ fun QcyTheme(
     val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
     val extended = if (darkTheme) DarkExtendedColors else LightExtendedColors
     val animationsEnabled = rememberSystemAnimationsEnabled()
+    val appResumed = rememberAppResumed()
 
     CompositionLocalProvider(
         LocalQcyExtendedColors provides extended,
         LocalAnimationsEnabled provides animationsEnabled,
+        LocalAppResumed provides appResumed,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

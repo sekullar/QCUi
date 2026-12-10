@@ -9,24 +9,28 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
-import androidx.activity.compose.BackHandler
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -40,6 +44,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -60,15 +65,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -88,6 +97,7 @@ import com.seku.qcy.core.FakeEarbudsController
 import com.seku.qcy.core.GesturesItem
 import com.seku.qcy.core.ModelInfo
 import com.seku.qcy.core.PanelAction
+import com.seku.qcy.ui.components.LaunchIntroOverlay
 import com.seku.qcy.ui.icons.QcyIcons
 import com.seku.qcy.ui.screens.BluetoothOffScreen
 import com.seku.qcy.ui.screens.ConnectingScreen
@@ -100,8 +110,12 @@ import com.seku.qcy.ui.screens.PermissionsGateScreen
 import com.seku.qcy.ui.screens.SettingsTab
 import com.seku.qcy.ui.screens.requiredBlePermissions
 import com.seku.qcy.ui.theme.LocalAnimationsEnabled
+import com.seku.qcy.ui.theme.LocalScreenActive
 import com.seku.qcy.ui.theme.QcyMotion
 import com.seku.qcy.ui.theme.QcyTheme
+import com.seku.qcy.ui.theme.rememberQcyHaptics
+import kotlinx.coroutines.CancellationException
+import kotlin.math.roundToInt
 
 private enum class ConnectedDestination(
     val label: String,
@@ -131,6 +145,8 @@ fun QcyApp(
     val state by controller.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    var showLaunchIntro by rememberSaveable { mutableStateOf(true) }
 
     val permissions = remember { requiredBlePermissions() }
     var hasPermissions by remember { mutableStateOf(checkPermissions(context, permissions)) }
@@ -236,67 +252,74 @@ fun QcyApp(
         else -> AppStage.Discovery
     }
 
-    QcyAppContent(
-        stage = stage,
-        state = state,
-        deniedOnce = deniedOnce,
-        lastDeviceId = lastDeviceId,
-        lastDeviceName = lastDeviceName,
-        lastDeviceModel = lastDeviceModel,
-        snackbarHostState = snackbarHostState,
-        onRequestPermissions = { permissionLauncher.launch(permissions) },
-        onOpenAppSettings = {
-            val intent = Intent(
-                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                Uri.fromParts("package", context.packageName, null),
-            )
-            runCatching { context.startActivity(intent) }
-        },
-        onEnableBluetooth = {
-            val btIntent = Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
-            try {
-                enableBluetoothLauncher.launch(btIntent)
-            } catch (_: SecurityException) {
+    Box(modifier = modifier.fillMaxSize()) {
+        QcyAppContent(
+            stage = stage,
+            state = state,
+            deniedOnce = deniedOnce,
+            lastDeviceId = lastDeviceId,
+            lastDeviceName = lastDeviceName,
+            lastDeviceModel = lastDeviceModel,
+            snackbarHostState = snackbarHostState,
+            onRequestPermissions = { permissionLauncher.launch(permissions) },
+            onOpenAppSettings = {
+                val intent = Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", context.packageName, null),
+                )
+                runCatching { context.startActivity(intent) }
+            },
+            onEnableBluetooth = {
+                val btIntent = Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
+                try {
+                    enableBluetoothLauncher.launch(btIntent)
+                } catch (_: SecurityException) {
+                    runCatching { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+                }
+            },
+            onOpenBluetoothSettings = {
                 runCatching { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
-            }
-        },
-        onOpenBluetoothSettings = {
-            runCatching { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
-        },
-        onStartScan = {
-            userStoppedScan = false
-            controller.startScan()
-        },
-        onStopScan = {
-            userStoppedScan = true
-            controller.stopScan()
-        },
-        onSelectDevice = { found ->
-            lastDeviceId = found.id
-            lastDeviceName = found.name
-            lastDeviceModel = found.model
-            controller.connect(found.id)
-        },
-        onReconnect = {
-            val id = lastDeviceId ?: state.lastDevice?.id
-            if (id != null) {
-                controller.connect(id)
-            } else {
+            },
+            onStartScan = {
                 userStoppedScan = false
                 controller.startScan()
-            }
-        },
-        onDisconnect = {
-            controller.disconnect()
-        },
-        onRefresh = {
-            controller.refresh()
-        },
-        onAction = { action ->
-            controller.perform(action)
-        },
-        modifier = modifier,
-    )
+            },
+            onStopScan = {
+                userStoppedScan = true
+                controller.stopScan()
+            },
+            onSelectDevice = { found ->
+                lastDeviceId = found.id
+                lastDeviceName = found.name
+                lastDeviceModel = found.model
+                controller.connect(found.id)
+            },
+            onReconnect = {
+                val id = lastDeviceId ?: state.lastDevice?.id
+                if (id != null) {
+                    controller.connect(id)
+                } else {
+                    userStoppedScan = false
+                    controller.startScan()
+                }
+            },
+            onDisconnect = {
+                controller.disconnect()
+            },
+            onRefresh = {
+                controller.refresh()
+            },
+            onAction = { action ->
+                controller.perform(action)
+            },
+        )
+
+        if (showLaunchIntro) {
+            LaunchIntroOverlay(
+                onFinished = { showLaunchIntro = false },
+            )
+        }
+    }
 }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -327,6 +350,16 @@ private fun QcyAppContent(
     val resolvedLastModel = lastDeviceModel ?: state.lastDevice?.model
     val resolvedCanReconnect = (lastDeviceId ?: state.lastDevice?.id) != null
 
+    // stageTransition.currentState'i kompozisyonda okumadan Connecting -> Connected bilgisini kilitle
+    var previousStage by remember { mutableStateOf(stage) }
+    var latchedFromConnecting by remember { mutableStateOf(false) }
+    if (stage != previousStage) {
+        latchedFromConnecting = (previousStage == AppStage.Connecting && stage == AppStage.Connected)
+    }
+    SideEffect {
+        previousStage = stage
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -341,10 +374,9 @@ private fun QcyAppContent(
             val stageTransition = updateTransition(targetState = stage, label = "appStage")
             stageTransition.AnimatedContent(
                 transitionSpec = {
-                    if (!animationsEnabled) {
+                    val spec = if (!animationsEnabled) {
                         EnterTransition.None togetherWith ExitTransition.None
                     } else when {
-                        // Bağlanıyor -> Bağlı ana ekran: paylaşılan kulaklık geçişi + yumuşak yükselme
                         initialState == AppStage.Connecting && targetState == AppStage.Connected -> {
                             (fadeIn(QcyMotion.floatGentle) +
                                 slideInVertically(QcyMotion.intOffsetGentle) { it / 16 })
@@ -353,7 +385,6 @@ private fun QcyAppContent(
                                         scaleOut(QcyMotion.floatGentle, targetScale = 1.04f),
                                 )
                         }
-                        // Tarama -> Bağlanıyor: derinlik odaklanması
                         initialState == AppStage.Discovery && targetState == AppStage.Connecting -> {
                             (fadeIn(QcyMotion.floatGentle) +
                                 scaleIn(QcyMotion.floatGentle, initialScale = 0.94f))
@@ -368,70 +399,71 @@ private fun QcyAppContent(
                                 .togetherWith(fadeOut(QcyMotion.floatSnappy))
                         }
                     }
+                    spec.using(SizeTransform(clip = false))
                 },
             ) { currentStage ->
-                val enteredFromConnecting = stageTransition.currentState == AppStage.Connecting &&
-                    stageTransition.targetState == AppStage.Connected
+                // Çıkış yapan aşamalarda tüm sonsuz animasyonlar anında duraklatılır
+                CompositionLocalProvider(LocalScreenActive provides (currentStage == stage)) {
+                    when (currentStage) {
+                        AppStage.Permissions -> PermissionsGateScreen(
+                            deniedOnce = deniedOnce,
+                            onRequestPermissions = onRequestPermissions,
+                            onOpenSettings = onOpenAppSettings,
+                        )
 
-                when (currentStage) {
-                    AppStage.Permissions -> PermissionsGateScreen(
-                        deniedOnce = deniedOnce,
-                        onRequestPermissions = onRequestPermissions,
-                        onOpenSettings = onOpenAppSettings,
-                    )
+                        AppStage.BluetoothOff -> BluetoothOffScreen(
+                            onEnableBluetooth = onEnableBluetooth,
+                            onOpenBluetoothSettings = onOpenBluetoothSettings,
+                        )
 
-                    AppStage.BluetoothOff -> BluetoothOffScreen(
-                        onEnableBluetooth = onEnableBluetooth,
-                        onOpenBluetoothSettings = onOpenBluetoothSettings,
-                    )
+                        AppStage.Discovery -> DiscoveryScreen(
+                            status = state.status,
+                            found = state.found,
+                            onStartScan = onStartScan,
+                            onStopScan = onStopScan,
+                            onSelectDevice = onSelectDevice,
+                        )
 
-                    AppStage.Discovery -> DiscoveryScreen(
-                        status = state.status,
-                        found = state.found,
-                        onStartScan = onStartScan,
-                        onStopScan = onStopScan,
-                        onSelectDevice = onSelectDevice,
-                    )
+                        AppStage.Connecting -> ConnectingScreen(
+                            targetName = resolvedLastName,
+                            targetModel = resolvedLastModel,
+                            onCancel = onDisconnect,
+                            sharedTransitionScope = this@SharedTransitionLayout,
+                            animatedVisibilityScope = this@AnimatedContent,
+                        )
 
-                    AppStage.Connecting -> ConnectingScreen(
-                        targetName = resolvedLastName,
-                        targetModel = resolvedLastModel,
-                        onCancel = onDisconnect,
-                        sharedTransitionScope = this@SharedTransitionLayout,
-                        animatedVisibilityScope = this@AnimatedContent,
-                    )
+                        AppStage.Disconnected -> DisconnectedScreen(
+                            isFailed = false,
+                            lastDeviceName = resolvedLastName,
+                            lastDeviceModel = resolvedLastModel,
+                            canReconnect = resolvedCanReconnect,
+                            onReconnect = onReconnect,
+                            onStartScan = onStartScan,
+                        )
 
-                    AppStage.Disconnected -> DisconnectedScreen(
-                        isFailed = false,
-                        lastDeviceName = resolvedLastName,
-                        lastDeviceModel = resolvedLastModel,
-                        canReconnect = resolvedCanReconnect,
-                        onReconnect = onReconnect,
-                        onStartScan = onStartScan,
-                    )
+                        AppStage.Failed -> DisconnectedScreen(
+                            isFailed = true,
+                            lastDeviceName = resolvedLastName,
+                            lastDeviceModel = resolvedLastModel,
+                            canReconnect = resolvedCanReconnect,
+                            onReconnect = onReconnect,
+                            onStartScan = onStartScan,
+                        )
 
-                    AppStage.Failed -> DisconnectedScreen(
-                        isFailed = true,
-                        lastDeviceName = resolvedLastName,
-                        lastDeviceModel = resolvedLastModel,
-                        canReconnect = resolvedCanReconnect,
-                        onReconnect = onReconnect,
-                        onStartScan = onStartScan,
-                    )
-
-                    AppStage.Connected -> {
-                        val connectedDevice = state.device
-                        if (connectedDevice != null) {
-                            ConnectedShell(
-                                device = connectedDevice,
-                                busy = state.busy,
-                                enteredFromConnecting = enteredFromConnecting,
-                                sharedTransitionScope = this@SharedTransitionLayout,
-                                stageAnimatedVisibilityScope = this@AnimatedContent,
-                                onRefresh = onRefresh,
-                                onDisconnect = onDisconnect,
-                                onAction = onAction,
-                            )
+                        AppStage.Connected -> {
+                            val connectedDevice = state.device
+                            if (connectedDevice != null) {
+                                ConnectedShell(
+                                    device = connectedDevice,
+                                    busy = state.busy,
+                                    enteredFromConnecting = latchedFromConnecting,
+                                    sharedTransitionScope = this@SharedTransitionLayout,
+                                    stageAnimatedVisibilityScope = this@AnimatedContent,
+                                    onRefresh = onRefresh,
+                                    onDisconnect = onDisconnect,
+                                    onAction = onAction,
+                                )
+                            }
                         }
                     }
                 }
@@ -452,7 +484,10 @@ private fun ConnectedShell(
     onDisconnect: () -> Unit,
     onAction: (PanelAction) -> Unit,
 ) {
+    val animationsEnabled = LocalAnimationsEnabled.current
+    val haptics = rememberQcyHaptics()
     var heroFlyInConsumed by remember(device.id) { mutableStateOf(false) }
+
     val eqItems by remember(device.panel) {
         derivedStateOf { device.panel.filterIsInstance<EqItem>() }
     }
@@ -478,12 +513,34 @@ private fun ConnectedShell(
         }
     }
 
-    // Alt sekmedeyken sistem Geri hareketi Genel sekmesine döner
-    BackHandler(enabled = currentTab != ConnectedDestination.Home) {
-        currentTab = ConnectedDestination.Home
+    // Android 14+ Predictive Back desteği: ikincil sekmelerde kaydırma ilerledikçe
+    // içerik GPU graphicsLayer üzerinde canlı ölçeklenir ve kayar (0 recomposition / 0 relayout).
+    val backProgress = remember { Animatable(0f) }
+    val backSwipeEdge = remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+    val backClipShape = remember { RoundedCornerShape(24.dp) }
+
+    PredictiveBackHandler(enabled = currentTab != ConnectedDestination.Home) { progressFlow ->
+        try {
+            progressFlow.collect { backEvent ->
+                backSwipeEdge.intValue = backEvent.swipeEdge
+                if (animationsEnabled) {
+                    backProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+                }
+            }
+            haptics.click()
+            currentTab = ConnectedDestination.Home
+            backProgress.snapTo(0f)
+        } catch (_: CancellationException) {
+            if (animationsEnabled) {
+                backProgress.animateTo(0f, QcyMotion.floatSnappy)
+            } else {
+                backProgress.snapTo(0f)
+            }
+        }
     }
 
     val isExpandedWidth = LocalConfiguration.current.screenWidthDp >= 600
+    val parentScreenActive = LocalScreenActive.current
 
     Row(
         modifier = Modifier
@@ -498,7 +555,12 @@ private fun ConnectedShell(
                 destinations.forEach { dest ->
                     NavigationRailItem(
                         selected = currentTab == dest,
-                        onClick = { currentTab = dest },
+                        onClick = {
+                            if (currentTab != dest) {
+                                haptics.tick()
+                                currentTab = dest
+                            }
+                        },
                         icon = {
                             Icon(
                                 imageVector = dest.icon,
@@ -540,7 +602,10 @@ private fun ConnectedShell(
                         },
                         actions = {
                             IconButton(
-                                onClick = onRefresh,
+                                onClick = {
+                                    haptics.tick()
+                                    onRefresh()
+                                },
                                 enabled = !busy,
                             ) {
                                 Icon(
@@ -551,7 +616,12 @@ private fun ConnectedShell(
                                 )
                             }
                             if (currentTab == ConnectedDestination.Home) {
-                                IconButton(onClick = onDisconnect) {
+                                IconButton(
+                                    onClick = {
+                                        haptics.click()
+                                        onDisconnect()
+                                    },
+                                ) {
                                     Icon(
                                         imageVector = QcyIcons.Disconnect,
                                         contentDescription = "Bağlantıyı kes",
@@ -596,7 +666,12 @@ private fun ConnectedShell(
                             destinations.forEach { dest ->
                                 NavigationBarItem(
                                     selected = currentTab == dest,
-                                    onClick = { currentTab = dest },
+                                    onClick = {
+                                        if (currentTab != dest) {
+                                            haptics.tick()
+                                            currentTab = dest
+                                        }
+                                    },
                                     icon = {
                                         Icon(
                                             imageVector = dest.icon,
@@ -625,62 +700,90 @@ private fun ConnectedShell(
                 }
             },
         ) { innerPadding ->
-            val tabAnimationsEnabled = LocalAnimationsEnabled.current
+            // Sekmeler arası ortak eksenli (shared-axis) yatay geçiş + Predictive Back GPU dönüşümü
             AnimatedContent(
                 targetState = currentTab,
                 transitionSpec = {
-                    if (!tabAnimationsEnabled) {
+                    if (!animationsEnabled) {
                         EnterTransition.None togetherWith ExitTransition.None
                     } else {
-                        fadeIn(QcyMotion.floatSnappy) togetherWith fadeOut(QcyMotion.floatSnappy)
+                        val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                        (fadeIn(tween(durationMillis = 210)) +
+                            slideInHorizontally(QcyMotion.intOffsetGentle) { fullW ->
+                                (fullW * 0.08f * dir).roundToInt()
+                            })
+                            .togetherWith(
+                                fadeOut(tween(durationMillis = 150)) +
+                                    slideOutHorizontally(QcyMotion.intOffsetGentle) { fullW ->
+                                        (-fullW * 0.06f * dir).roundToInt()
+                                    },
+                            )
+                            .using(SizeTransform(clip = false))
                     }
                 },
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding),
+                    .padding(innerPadding)
+                    .graphicsLayer {
+                        val p = backProgress.value
+                        if (p > 0.002f) {
+                            val s = 1f - p * 0.08f
+                            scaleX = s
+                            scaleY = s
+                            val dir = if (backSwipeEdge.intValue == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                            translationX = dir * p * 26.dp.toPx()
+                            alpha = 1f - p * 0.14f
+                            shape = backClipShape
+                            clip = true
+                        }
+                    },
                 label = "connectedTabTransition",
             ) { tab ->
-                when (tab) {
-                    ConnectedDestination.Home -> HomeTab(
-                        device = device,
-                        busy = busy,
-                        onRefresh = onRefresh,
-                        onAction = onAction,
-                        onOpenEq = {
-                            if (ConnectedDestination.Eq in destinations) {
-                                currentTab = ConnectedDestination.Eq
-                            }
-                        },
-                        onOpenGestures = {
-                            if (ConnectedDestination.Gestures in destinations) {
-                                currentTab = ConnectedDestination.Gestures
-                            }
-                        },
-                        onOpenSettings = {
-                            currentTab = ConnectedDestination.Settings
-                        },
-                        playHeroFlyIn = !heroFlyInConsumed,
-                        cameFromConnecting = enteredFromConnecting,
-                        onHeroFlyInStarted = { heroFlyInConsumed = true },
-                        sharedTransitionScope = sharedTransitionScope,
-                        animatedVisibilityScope = stageAnimatedVisibilityScope,
-                    )
+                // Yalnızca seçili sekme aktif sayılır; diğer sekmelerde sensörler ve sonsuz animasyonlar durur
+                val isTabActive = parentScreenActive && (tab == currentTab)
+                CompositionLocalProvider(LocalScreenActive provides isTabActive) {
+                    when (tab) {
+                        ConnectedDestination.Home -> HomeTab(
+                            device = device,
+                            busy = busy,
+                            onRefresh = onRefresh,
+                            onAction = onAction,
+                            onOpenEq = {
+                                if (ConnectedDestination.Eq in destinations) {
+                                    currentTab = ConnectedDestination.Eq
+                                }
+                            },
+                            onOpenGestures = {
+                                if (ConnectedDestination.Gestures in destinations) {
+                                    currentTab = ConnectedDestination.Gestures
+                                }
+                            },
+                            onOpenSettings = {
+                                currentTab = ConnectedDestination.Settings
+                            },
+                            playHeroFlyIn = !heroFlyInConsumed,
+                            cameFromConnecting = enteredFromConnecting,
+                            onHeroFlyInStarted = { heroFlyInConsumed = true },
+                            sharedTransitionScope = sharedTransitionScope,
+                            animatedVisibilityScope = stageAnimatedVisibilityScope,
+                        )
 
-                    ConnectedDestination.Eq -> EqTab(
-                        eqItems = eqItems,
-                        onAction = onAction,
-                    )
+                        ConnectedDestination.Eq -> EqTab(
+                            eqItems = eqItems,
+                            onAction = onAction,
+                        )
 
-                    ConnectedDestination.Gestures -> GesturesTab(
-                        gesturesItems = gesturesItems,
-                        onAction = onAction,
-                    )
+                        ConnectedDestination.Gestures -> GesturesTab(
+                            gesturesItems = gesturesItems,
+                            onAction = onAction,
+                        )
 
-                    ConnectedDestination.Settings -> SettingsTab(
-                        device = device,
-                        onAction = onAction,
-                        onDisconnect = onDisconnect,
-                    )
+                        ConnectedDestination.Settings -> SettingsTab(
+                            device = device,
+                            onAction = onAction,
+                            onDisconnect = onDisconnect,
+                        )
+                    }
                 }
             }
         }

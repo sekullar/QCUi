@@ -1,8 +1,7 @@
 package com.seku.qcy.ui.screens
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -28,12 +27,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -41,9 +40,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -57,14 +60,19 @@ import com.seku.qcy.core.EqItem
 import com.seku.qcy.core.EqPreset
 import com.seku.qcy.core.FakeEarbudsController
 import com.seku.qcy.core.PanelAction
+import com.seku.qcy.ui.components.AnimatedColorBox
+import com.seku.qcy.ui.components.AnimatedColorText
 import com.seku.qcy.ui.components.EqCurveCanvas
 import com.seku.qcy.ui.components.QcyCard
 import com.seku.qcy.ui.components.QcyConfirmDialog
 import com.seku.qcy.ui.components.formatBandFrequency
 import com.seku.qcy.ui.components.formatDbValue
+import com.seku.qcy.ui.theme.LocalAnimationsEnabled
 import com.seku.qcy.ui.theme.QcyMotion
 import com.seku.qcy.ui.theme.QcyTheme
+import com.seku.qcy.ui.theme.rememberQcyHaptics
 import com.seku.qcy.ui.theme.springPressScale
+import com.seku.qcy.ui.theme.staggeredCardEntry
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -88,6 +96,7 @@ fun EqTab(
         return
     }
 
+    val haptics = rememberQcyHaptics()
     var pendingPreset by remember { mutableStateOf<Pair<String, EqPreset>?>(null) }
 
     Box(
@@ -104,10 +113,12 @@ fun EqTab(
             items(
                 items = eqItems,
                 key = { it.id },
+                contentType = { "eq_studio_section" },
             ) { eq ->
                 EqStudioSection(
                     item = eq,
                     onSelectPreset = { preset ->
+                        haptics.click()
                         if (!preset.warning.isNullOrBlank()) {
                             pendingPreset = eq.id to preset
                         } else {
@@ -144,11 +155,15 @@ private fun EqStudioSection(
     onSelectPreset: (EqPreset) -> Unit,
     onCommitGains: (List<Float>) -> Unit,
 ) {
+    val haptics = rememberQcyHaptics()
+
     // Sürükleme sırasında akıcı yerel taslak; bırakınca SetEqGains gönderilir.
     var draftGains by remember(item.id, item.bandsHz.size) {
         mutableStateOf(normalizeGains(item.gains, item.bandsHz.size))
     }
     var isDragging by remember(item.id) { mutableStateOf(false) }
+    // Eğri ve dikey sürgüler arasında eşzamanlı parlayan aktif bant indeksi
+    var activeBandIndex by remember(item.id) { mutableIntStateOf(-1) }
 
     LaunchedEffect(item.gains, item.currentPreset, isDragging) {
         if (!isDragging) {
@@ -169,7 +184,7 @@ private fun EqStudioSection(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // 1. Hazır ayarlar kartı
         if (item.presets.isNotEmpty()) {
-            QcyCard {
+            QcyCard(modifier = Modifier.staggeredCardEntry(index = 0)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -199,6 +214,7 @@ private fun EqStudioSection(
                     items(
                         items = item.presets,
                         key = { it.id },
+                        contentType = { "eq_studio_preset_pill" },
                     ) { preset ->
                         val selected = !isDragging && item.currentPreset == preset.id
                         EqPresetPill(
@@ -208,7 +224,7 @@ private fun EqStudioSection(
                             onClick = { onSelectPreset(preset) },
                         )
                     }
-                    item(key = "custom_badge") {
+                    item(key = "custom_badge", contentType = "eq_studio_preset_pill") {
                         val isCustom = isDragging || item.currentPreset == EqItem.CUSTOM_PRESET
                         EqPresetPill(
                             label = "Özel",
@@ -223,7 +239,7 @@ private fun EqStudioSection(
 
         // 2. Canlı etkileşimli frekans yanıt eğrisi
         if (item.bandsHz.isNotEmpty()) {
-            QcyCard {
+            QcyCard(modifier = Modifier.staggeredCardEntry(index = 1)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -243,6 +259,7 @@ private fun EqStudioSection(
                     }
                     TextButton(
                         onClick = {
+                            haptics.confirm()
                             val flat = List(item.bandsHz.size) { 0f }
                             draftGains = flat
                             onCommitGains(flat)
@@ -297,6 +314,8 @@ private fun EqStudioSection(
                         interactive = true,
                         showNodes = true,
                         showGrid = true,
+                        highlightedBand = activeBandIndex,
+                        onActiveBandChange = { activeBandIndex = it },
                         onDragGain = { bandIndex, newDb ->
                             isDragging = true
                             draftGains = draftGains.toMutableList().also { list ->
@@ -305,6 +324,7 @@ private fun EqStudioSection(
                         },
                         onCommit = {
                             isDragging = false
+                            activeBandIndex = -1
                             onCommitGains(draftGains)
                         },
                         modifier = Modifier.weight(1f),
@@ -319,8 +339,9 @@ private fun EqStudioSection(
                 )
             }
 
-            // 3. 10 bant hassas dikey sürgüler (her sütun ≥54dp dokunma hedefi)
+            // 3. 10 bant hassas dikey sürgüler
             QcyCard(
+                modifier = Modifier.staggeredCardEntry(index = 2),
                 contentPadding = PaddingValues(top = 16.dp, bottom = 14.dp),
             ) {
                 Row(
@@ -351,6 +372,7 @@ private fun EqStudioSection(
                     itemsIndexed(
                         items = item.bandsHz,
                         key = { idx, hz -> "${item.id}_${idx}_$hz" },
+                        contentType = { _, _ -> "eq_band_fader" },
                     ) { index, hz ->
                         val gain = draftGains.getOrElse(index) { 0f }
                         VerticalBandFader(
@@ -358,6 +380,10 @@ private fun EqStudioSection(
                             gainDb = gain,
                             minDb = item.minDb,
                             maxDb = item.maxDb,
+                            isActive = activeBandIndex == index,
+                            onActiveChange = { active ->
+                                activeBandIndex = if (active) index else -1
+                            },
                             onDragChange = { nextDb ->
                                 isDragging = true
                                 draftGains = draftGains.toMutableList().also { list ->
@@ -366,6 +392,7 @@ private fun EqStudioSection(
                             },
                             onDragFinish = {
                                 isDragging = false
+                                activeBandIndex = -1
                                 onCommitGains(draftGains)
                             },
                         )
@@ -383,27 +410,43 @@ private fun EqPresetPill(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val animationsEnabled = LocalAnimationsEnabled.current
     val interaction = remember { MutableInteractionSource() }
-    val bgColor by animateColorAsState(
+    val colorSpec = QcyMotion.respectAccessibility(animationsEnabled, QcyMotion.snappySpring<Color>())
+    val bgColorState = animateColorAsState(
         targetValue = if (selected) {
             MaterialTheme.colorScheme.primary
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow
         },
-        animationSpec = QcyMotion.snappySpring(),
+        animationSpec = colorSpec,
         label = "eqStudioChipBg_$label",
     )
-    val contentColor by animateColorAsState(
+    val borderColorState = animateColorAsState(
+        targetValue = if (selected) {
+            Color.Transparent
+        } else {
+            MaterialTheme.colorScheme.outlineVariant
+        },
+        animationSpec = colorSpec,
+        label = "eqStudioChipBorder_$label",
+    )
+    val contentColorState = animateColorAsState(
         targetValue = if (selected) {
             MaterialTheme.colorScheme.onPrimary
         } else {
             MaterialTheme.colorScheme.onSurface
         },
-        animationSpec = QcyMotion.snappySpring(),
+        animationSpec = colorSpec,
         label = "eqStudioChipText_$label",
     )
 
-    Surface(
+    AnimatedColorBox(
+        backgroundColor = bgColorState,
+        borderColor = borderColorState,
+        borderWidth = 1.dp,
+        cornerRadius = 14.dp,
+        shape = RoundedCornerShape(14.dp),
         modifier = Modifier
             .heightIn(min = 48.dp)
             .springPressScale(interaction, pressedScale = 0.96f)
@@ -414,19 +457,16 @@ private fun EqPresetPill(
                 onClick = onClick,
             )
             .semantics { this.selected = selected },
-        shape = RoundedCornerShape(14.dp),
-        color = bgColor,
-        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            Text(
+            AnimatedColorText(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
-                color = contentColor,
+                colorState = contentColorState,
             )
             if (hasWarning && !selected) {
                 Text(
@@ -440,8 +480,10 @@ private fun EqPresetPill(
 }
 
 /**
- * Tek bant dikey sürgüsü. 54dp genişlik ile ≥48dp erişilebilirlik hedefini rahatça karşılar.
- * Merkez 0 dB çizgisinden yukarı veya aşağı doğru dolum çizer.
+ * Tek bant dikey sürgüsü (54dp dokunma hedefi).
+ * - Dokunulduğunda sürgü başı yaylanarak parlar ve üstteki eğride kendi bandını aydınlatır.
+ * - 1 dB adımlarında hafif çentik, 0 dB merkezinde ve çift dokunuş sıfırlamada onay haptic verir.
+ * - Tüm çizimler `drawWithCache` içinde önbelleklidir (0 allocation/frame).
  */
 @Composable
 private fun VerticalBandFader(
@@ -449,12 +491,23 @@ private fun VerticalBandFader(
     gainDb: Float,
     minDb: Float,
     maxDb: Float,
+    isActive: Boolean,
+    onActiveChange: (Boolean) -> Unit,
     onDragChange: (Float) -> Unit,
     onDragFinish: () -> Unit,
 ) {
+    val animationsEnabled = LocalAnimationsEnabled.current
+    val haptics = rememberQcyHaptics()
     val safeRange = (maxDb - minDb).takeIf { it > 0f } ?: 16f
     val latestOnChange by rememberUpdatedState(onDragChange)
     val latestOnFinish by rememberUpdatedState(onDragFinish)
+    val latestOnActive by rememberUpdatedState(onActiveChange)
+
+    val activeHaloState = animateFloatAsState(
+        targetValue = if (isActive) 1f else 0f,
+        animationSpec = QcyMotion.respectAccessibility(animationsEnabled, QcyMotion.floatSnappy),
+        label = "faderActiveHalo_$frequencyHz",
+    )
 
     val primary = MaterialTheme.colorScheme.primary
     val trackBg = QcyTheme.extendedColors.trackBackground
@@ -475,9 +528,9 @@ private fun VerticalBandFader(
         Text(
             text = dbLabel,
             style = MaterialTheme.typography.labelMedium.copy(
-                fontWeight = if (abs(gainDb) >= 0.1f) FontWeight.SemiBold else FontWeight.Medium,
+                fontWeight = if (isActive || abs(gainDb) >= 0.1f) FontWeight.SemiBold else FontWeight.Medium,
             ),
-            color = if (abs(gainDb) >= 0.1f) {
+            color = if (isActive || abs(gainDb) >= 0.1f) {
                 MaterialTheme.colorScheme.primary
             } else {
                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -491,6 +544,7 @@ private fun VerticalBandFader(
                 .width(54.dp)
                 .height(168.dp)
                 .pointerInput(minDb, maxDb) {
+                    var lastSnapped = Float.NaN
                     fun yToDb(y: Float): Float {
                         val pad = 14.dp.toPx()
                         val usable = (size.height - pad * 2f).coerceAtLeast(1f)
@@ -499,13 +553,34 @@ private fun VerticalBandFader(
                         return ((raw * 2f).roundToInt() / 2f).coerceIn(minDb, maxDb)
                     }
                     detectVerticalDragGestures(
-                        onDragStart = { offset -> latestOnChange(yToDb(offset.y)) },
+                        onDragStart = { offset ->
+                            latestOnActive(true)
+                            val next = yToDb(offset.y)
+                            lastSnapped = next
+                            haptics.tick()
+                            latestOnChange(next)
+                        },
                         onVerticalDrag = { change, _ ->
                             change.consume()
-                            latestOnChange(yToDb(change.position.y))
+                            val next = yToDb(change.position.y)
+                            if (next != lastSnapped) {
+                                if (next == 0f && lastSnapped != 0f) {
+                                    haptics.confirm()
+                                } else if (abs(next - lastSnapped) >= 1f) {
+                                    haptics.tick()
+                                }
+                                lastSnapped = next
+                            }
+                            latestOnChange(next)
                         },
-                        onDragEnd = { latestOnFinish() },
-                        onDragCancel = { latestOnFinish() },
+                        onDragEnd = {
+                            latestOnActive(false)
+                            latestOnFinish()
+                        },
+                        onDragCancel = {
+                            latestOnActive(false)
+                            latestOnFinish()
+                        },
                     )
                 }
                 .pointerInput(minDb, maxDb) {
@@ -516,10 +591,12 @@ private fun VerticalBandFader(
                             val norm = 1f - ((offset.y - pad) / usable).coerceIn(0f, 1f)
                             val raw = minDb + norm * safeRange
                             val snapped = ((raw * 2f).roundToInt() / 2f).coerceIn(minDb, maxDb)
+                            haptics.tick()
                             latestOnChange(snapped)
                             latestOnFinish()
                         },
                         onDoubleTap = {
+                            haptics.confirm()
                             latestOnChange(0f)
                             latestOnFinish()
                         },
@@ -527,67 +604,102 @@ private fun VerticalBandFader(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            Canvas(modifier = Modifier.fillMaxHeight().width(36.dp)) {
-                val pad = 14.dp.toPx()
-                val usable = (size.height - pad * 2f).coerceAtLeast(1f)
-                val cx = size.width / 2f
-                val trackW = 6.dp.toPx()
+            Spacer(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(38.dp)
+                    .drawWithCache {
+                        val pad = 14.dp.toPx()
+                        val usable = (size.height - pad * 2f).coerceAtLeast(1f)
+                        val cx = size.width / 2f
+                        val trackW = 6.dp.toPx()
+                        val trackCorner = CornerRadius(trackW / 2f, trackW / 2f)
+                        val zeroHalfW = 10.dp.toPx()
+                        val zeroStrokeW = 1.2.dp.toPx()
+                        val thumbBaseR = 9.2.dp.toPx()
+                        val thumbInnerR = 4.2.dp.toPx()
+                        val haloMaxR = 18.dp.toPx()
 
-                fun dbToY(db: Float): Float {
-                    val norm = ((db - minDb) / safeRange).coerceIn(0f, 1f)
-                    return pad + (1f - norm) * usable
-                }
+                        val haloBrush = Brush.radialGradient(
+                            0f to primary.copy(alpha = 0.36f),
+                            0.6f to primary.copy(alpha = 0.12f),
+                            1f to Color.Transparent,
+                            center = Offset.Zero,
+                            radius = 1f,
+                        )
+                        val zeroNorm = ((0f - minDb) / safeRange).coerceIn(0f, 1f)
+                        val zeroY = pad + (1f - zeroNorm) * usable
 
-                val zeroY = dbToY(0f)
-                val valueY = dbToY(gainDb)
+                        onDrawBehind {
+                            val norm = ((gainDb - minDb) / safeRange).coerceIn(0f, 1f)
+                            val valueY = pad + (1f - norm) * usable
+                            val activeA = activeHaloState.value
 
-                // Arka plan kanalı
-                drawRoundRect(
-                    color = trackBg,
-                    topLeft = Offset(cx - trackW / 2f, pad),
-                    size = Size(trackW, usable),
-                    cornerRadius = CornerRadius(trackW / 2f, trackW / 2f),
-                )
+                            // Arka plan kanalı
+                            drawRoundRect(
+                                color = trackBg,
+                                topLeft = Offset(cx - trackW / 2f, pad),
+                                size = Size(trackW, usable),
+                                cornerRadius = trackCorner,
+                            )
 
-                // 0 dB merkez çentiği
-                drawLine(
-                    color = zeroLine,
-                    start = Offset(cx - 10.dp.toPx(), zeroY),
-                    end = Offset(cx + 10.dp.toPx(), zeroY),
-                    strokeWidth = 1.2.dp.toPx(),
-                )
+                            // 0 dB merkez çentiği
+                            drawLine(
+                                color = zeroLine,
+                                start = Offset(cx - zeroHalfW, zeroY),
+                                end = Offset(cx + zeroHalfW, zeroY),
+                                strokeWidth = zeroStrokeW,
+                            )
 
-                // Aktif kazanç dolgusu (0 dB'den değere doğru)
-                val topY = minOf(zeroY, valueY)
-                val fillH = abs(valueY - zeroY)
-                if (fillH > 1f) {
-                    drawRoundRect(
-                        color = primary,
-                        topLeft = Offset(cx - trackW / 2f, topY),
-                        size = Size(trackW, fillH),
-                        cornerRadius = CornerRadius(trackW / 2f, trackW / 2f),
-                    )
-                }
+                            // Aktif kazanç dolgusu (0 dB'den değere doğru)
+                            val topY = minOf(zeroY, valueY)
+                            val fillH = abs(valueY - zeroY)
+                            if (fillH > 1f) {
+                                drawRoundRect(
+                                    color = primary,
+                                    topLeft = Offset(cx - trackW / 2f, topY),
+                                    size = Size(trackW, fillH),
+                                    cornerRadius = trackCorner,
+                                )
+                            }
 
-                // Sürgü başı (thumb)
-                drawCircle(
-                    color = primary,
-                    radius = 9.5.dp.toPx(),
-                    center = Offset(cx, valueY),
-                )
-                drawCircle(
-                    color = thumbInner,
-                    radius = 4.2.dp.toPx(),
-                    center = Offset(cx, valueY),
-                )
-            }
+                            // Dokunulunca sürgü başı parıltı halesi (blur yok, önbellekli radyal gradyan)
+                            if (activeA > 0.01f) {
+                                val r = haloMaxR * (0.75f + 0.25f * activeA)
+                                withTransform({
+                                    translate(left = cx, top = valueY)
+                                    scale(scaleX = r, scaleY = r, pivot = Offset.Zero)
+                                }) {
+                                    drawCircle(
+                                        brush = haloBrush,
+                                        radius = 1f,
+                                        center = Offset.Zero,
+                                        alpha = activeA,
+                                    )
+                                }
+                            }
+
+                            val thumbR = thumbBaseR + 1.8.dp.toPx() * activeA
+                            drawCircle(
+                                color = primary,
+                                radius = thumbR,
+                                center = Offset(cx, valueY),
+                            )
+                            drawCircle(
+                                color = thumbInner,
+                                radius = thumbInnerR,
+                                center = Offset(cx, valueY),
+                            )
+                        }
+                    },
+            )
         }
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 text = freqLabel,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
             )
             Text(

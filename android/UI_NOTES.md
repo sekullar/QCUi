@@ -96,3 +96,91 @@ Mevcut sözleşme tüm gerekli özellikleri sorunsuz karşılıyor; aşağıdaki
    - **Kart basıldığında ilgili taraf kulaklığı eğme (`BatteryStrip.kt`, `HomeTab.kt`, `EarbudVisual.kt`):** Sol, Sağ veya Kutu pil kartına (ya da doğrudan sahnedeki kulaklığa) basıldığında hem kart kendi tarafına eğilir (`press3dTilt`) hem de sahnedeki ilgili kulaklık `tilt3dSpring` ile öne doğru 3B eğilir (`rotationY = ±19°`, `rotationX = -11°`, `translationY = -5.dp`, `scale = +0.08f`; kutu `rotationX = +15°`).
    - **ANC mod geçişi 3B paralaksı (`HomeTab.kt`, `EarbudVisual.kt`, `AncControlCard.kt`):** Mod değiştirildiğinde arka akustik alan halkası (`+14.dp`) ile ön kulaklıklar (`-4.5.dp`) ters yönlü derinlik paralaksı yapar; `NoiseCancelling` modunda kulaklıklar içe odaklanır (`rotationY = ±10.5°`, `scale = +0.032f`), `Transparency` modunda dışa açılır (`rotationY = ∓10.5°`, `translationX = ±4.dp`). `AncControlCard` aktif mod ikonunda seçim anında `-22° → 0°` 3B dönüş impulsu verir.
    - **Kulaklığımı bul (`FindBudsPanel.kt`, `HomeTab.kt`, `SettingsTab.kt`):** Sol/Sağ pedlerde gerçek kulaklık görseli (`SingleBudVisual`, `50.dp` + vektör yedek) gösterilir. Çalan kulaklık `340ms` periyotlu 3B akustik titreşim ve nabız yapar (`rotationZ = ±11°`, `rotationY = ±16°`, `translationX = ±2.5.dp`, `scale = 1.04f–1.12f`) ve etrafında `1150ms` çift akustik dalga halkası yayar; aynı anda ana ekran sahnesindeki ilgili kulaklık da titreşir.
+
+---
+
+## 6. Animasyonlar v2 ve performans
+
+120 Hz ekranda UI iş parçacığı takılmalarını (`slow UI thread` / janky frame) ortadan kaldırmak ve "Akustik Hassasiyet" dili içinde hem 3B hem 2B premium animasyon katmanı eklemek için kapsamlı performans ve görsel yükseltme yapıldı. Yeni bağımlılık eklenmedi; yalnızca Jetpack Compose + Android SDK (`SensorManager`, `RuntimeShader`, `HapticFeedbackConstants`, `PredictiveBackHandler`) kullanıldı.
+
+> **Manifest notu (elle eklenmesi gereken):** Android 14+ (API 34+) üzerinde sistem öngörülü geri hareketinin (`PredictiveBackHandler`) canlı önizleme ile çalışması için `app/src/main/AndroidManifest.xml` içindeki `<application ...>` etiketine `android:enableOnBackInvokedCallback="true"` eklenmesi önerilir (kural gereği manifest dosyasına dokunulmadı).
+
+### Eklenen Animasyonlar ve Parametreler
+
+1. **Açılış İntrosu (`ui/components/LaunchIntroOverlay.kt`, `ui/QcyApp.kt`)**
+   - İlk soğuk açılışta **`840 ms`** sürer (`SharedPreferences` `qcy_ui_intro_prefs` ile izlenir): launcher logosundaki **Q halkası + kuyruk + `#F2A65A` kehribar nokta** kısa bir akustik nabız sonrası ikiye ayrılıp sol/sağ kulaklık siluetine dönüşür ve canlı uygulamaya çözünür.
+   - Sonraki açılışlarda **`280 ms`** kısa logo nefesiyle hızla geçer.
+   - Ekrana dokunarak her an atlanabilir (`120 ms` hızlandırılmış çıkış); `LocalAnimationsEnabled == false` iken tamamen atlanır (`0 ms`).
+   - Tüm çizim tek `drawWithCache` bloğunda yapılır (`0 allocation/frame`).
+
+2. **Jiroskop Paralaksı (`ui/theme/GyroParallax.kt`, `ui/screens/HomeTab.kt`, `ui/components/EarbudVisual.kt`)**
+   - `Sensor.TYPE_GAME_ROTATION_VECTOR` (`SensorManager.SENSOR_DELAY_GAME`), düşük geçişli filtre (`LOW_PASS_ALPHA = 0.14f`), yavaş merkez uyumu (`RECENTER_DRIFT = 0.008f`) ve sert **`±8°`** eğim sınırı (`MAX_TILT_DEG = 8f`).
+   - Kulaklıklar (`rotationY += tiltY`, `rotationX += -tiltX * 0.75f`, `translationX += -tiltY * 0.85.dp`), şarj kutusu (`0.55×`), temas gölgeleri ve arka ANC atmosferi ters yönlü çok katmanlı derinlik paralaksı yapar.
+   - Sensör `ON_PAUSE` (`LocalAppResumed == false`), sekme değişimi (`LocalScreenActive == false`), Hero kartı ekran dışına kaydırıldığında (`heroVisible == false`) veya animasyonlar kapalıyken anında kapatılır.
+
+3. **Speküler / Parıltı Yansıması — Sheen (`ui/components/EarbudVisual.kt:1206-1255`)**
+   - `Modifier.specularSheen`: `CompositingStrategy.Offscreen` + `BlendMode.SrcAtop` ile diyagonal ışık şeridi yalnızca kulaklığın/kutunun opak pikselleri üzerinde gezer.
+   - Uçuş dönüşü + süzülme + ANC açısı + basma eğilmesi + jiroskop eğimi açısına doğrudan bağlıdır (`±28°` normalize, opaklık `0.34–0.90`).
+   - Hem Coil PNG görsellerinde hem vektör yedeklerde (`VectorSingleEarbud`, `VectorCaseSilhouette`) ve `ConnectingEarbudsOrbit` / `ScanningEarbudsStage` sahnelerinde eksiksiz çalışır.
+
+4. **Canlı ANC Atmosferi (`ui/components/AncAtmosphereBackground.kt`, `ui/screens/HomeTab.kt`)**
+   - **API 33+ (Android 13+):** AGSL `RuntimeShader` (`ANC_ATMOSPHERE_AGSL`) + önbellekli `android.graphics.Paint` (`drawIntoCanvas`), kare başına 0 tahsis.
+   - **API 29–32 yedeği:** `drawWithCache` içinde önceden oluşturulmuş birim radyal gradyan fırçaları + önbellekli `Stroke` halkaları.
+   - Modlar `floatParallax` yayıyla pürüzsüz morph yapar: **ANC** = sakin, yoğun, nefes alan akustik ses balonu + koruyucu kabuk halkası; **Şeffaf** = merkezden dışa yayılan 3 eşmerkezli ortam dalgası; **Normal** = nötr mat yüzey. Jiroskop eğimi atmosfer odağını kaydırır.
+
+5. **Sekme Geçişleri ve Kart Kademeli Girişi (`ui/QcyApp.kt`, `ui/theme/Motion.kt`)**
+   - Sekmeler arası **ortak eksenli (shared-axis)** yatay kayma (`±%8` giriş / `∓%6` çıkış, `210ms` / `150ms` fade + `intOffsetGentle`, `SizeTransform(clip = false)`).
+   - `Modifier.staggeredCardEntry`: sekme kartları `48 ms` kademeli gecikmeyle (`staggerSpring`: `dampingRatio = 0.82f`, `stiffness = 340f`, `20.dp` yükselme + `0.975 → 1f` ölçek) yalnızca `graphicsLayer` içinde girer.
+
+6. **EQ Eğrisi Işıltısı ve Dokunulan Bant Vurgusu (`ui/components/EqCurveCanvas.kt`, `ui/screens/EqTab.kt`)**
+   - Hazır ayar geçişlerinde tüm bantlar `floatBouncy` yayıyla pürüzsüz morph yapar (`LocalAnimationsEnabled` uyumlu).
+   - Eğri altı çok duraklı dikey gradyanla parlar; eğrinin arkasında `Modifier.blur` olmadan çift katmanlı ışıltılı çizgi (`9.5.dp @ 11%` + `5.dp @ 24%` + `2.8.dp` ana çizgi) bulunur.
+   - Eğride veya 10 bant dikey sürgülerde dokunulan bant iki yönlü senkronize (`activeBandIndex`) olarak dikey ışık sütunu + radyal düğüm halesi ile parlar.
+
+7. **Sıvı Pil Dolumu ve Şarjda Elektrik Akışı (`ui/components/BatteryStrip.kt`)**
+   - `10.dp` kapsül içinde dalgalanan sıvı ön menisküsü + üst yüzey sıvı dalga ışıltısı (`Path.reset()`, 0 tahsis).
+   - Şarj sırasında önbellekli yatay elektrik parıltısı (`withTransform` kaydırmalı) ve 3 akan kıvılcım noktası.
+   - Sayı artışı (`BatteryPercentCountText`) tek yaprak Composable'a izole edildi.
+
+8. **Bağlantı Başarı Anı ("Yerine Oturdu") (`ui/components/EarbudVisual.kt:150-177, 349-384`, `ui/screens/HomeTab.kt:419-429`)**
+   - Kulaklıklar uçuşta yerine oturduğu anda (`235 ms`): genişleyen eşmerkezli akustik kilit halkası + radyal parıltı (`440 ms`), "Bağlı" rozetinde mikro ölçek darbesi (`1.0 → 1.10 → 1.0`) ve `HapticFeedbackConstants.CONFIRM` onayı.
+
+9. **Mikro Etkileşimler ve Dokunsal Geri Bildirim (`ui/theme/Motion.kt:116-152`, tüm sekmeler)**
+   - `QcyHaptics`: `tick()` (`CLOCK_TICK` — EQ 1 dB adımları, kanal dengesi adımları, sekme/satır seçimi), `click()` (`CONTEXT_CLICK` — ANC modu, EQ hazır ayar, anahtar/seçim), `confirm()` (`CONFIRM` API 30+ — 0 dB / Merkez çentiği, düzleme, bağlantı başarısı), `emphasis()` (`GESTURE_START` — Kulaklığımı bul çalma, yıkıcı eylem).
+
+10. **Öngörülü Geri Hareketi — Predictive Back (`ui/QcyApp.kt:466-493, 623-637`)**
+    - İkincil sekmelerde (`Eq`, `Gestures`, `Settings`) `PredictiveBackHandler` ile kaydırma ilerlemesi canlı okunur; içerik `graphicsLayer` üzerinde ölçeklenir (`1f → 0.92f`), kaydırma yönüne kayar (`±26.dp`), köşeleri yuvarlanır (`24.dp`) ve bırakınca `Genel` sekmesine döner (iptal edilirse `floatSnappy` ile geri yaylanır).
+
+### Performans Düzeltmeleri (`dosya:satır`)
+
+1. **Kompozisyonda animasyon değeri okuma eliminasyonu (Kural #1):**
+   - `ui/components/MotionPrimitives.kt:33-139`: `AnimatedColorBox` (`drawWithCache`/`onDrawBehind`), `AnimatedColorText` (`BasicText` + `ColorProducer`), `AnimatedTintIcon` (`rememberVectorPainter` + önbellekli `ColorFilter`) eklendi.
+   - `ui/components/AncControlCard.kt:117-143`: `animateDpAsState` + `.offset(x = ...)` kaldırıldı; `animateFloatAsState` + `graphicsLayer { translationX = ... }` ile sıfır relayout/recomposition'a geçirildi. Tüm `animateColorAsState` okumaları `AnimatedColorBox` / `AnimatedColorText` / `AnimatedTintIcon`'a taşındı (`AncControlCard.kt:148-286`).
+   - `ui/screens/GesturesTab.kt:252-330`: `SideSegmentedBar` içindeki `animateDpAsState` + `.offset` ve `by animateColorAsState` kaldırılıp `graphicsLayer { translationX }` + `AnimatedTintIcon` / `AnimatedColorText`'e geçirildi.
+   - `ui/screens/HomeTab.kt:621-775`, `ui/screens/EqTab.kt:421-493`, `ui/components/FindBudsPanel.kt:174-335`: tüm `by animateColorAsState` okumaları çizim fazına taşındı.
+   - `ui/components/BatteryStrip.kt:401-421`: count-up yüzde metni `BatteryPercentCountText` yaprağına izole edilerek `BatteryTile`'ın sayı artışı boyunca yeniden oluşturulması engellendi.
+   - `ui/QcyApp.kt:338-346`: `stageTransition.currentState` kompozisyon okuması kaldırıldı; `latchedFromConnecting` geçiş anında kilitlenir.
+
+2. **Kare başına bellek tahsisinin sıfırlanması (Kural #2):**
+   - `ui/components/EarbudVisual.kt:305-451`: Her karede 3 kez oluşturulan `Brush.radialGradient(listOf(...))`, yerel `fun drawGroundShadow` ve `Stroke(...)` tahsisleri kaldırıldı; tek birim radyal fırça + `withTransform` ve önbellekli `Stroke` ile `drawWithCache` kullanıldı. Aynı düzeltme `ConnectingEarbudsOrbit` (`:761-790`), `ScanningEarbudsStage` (`:934-962`), `VectorSingleEarbud` (`:1260-1337`), `VectorCaseSilhouette` (`:1344-1384`) için de uygulandı.
+   - `ui/components/BatteryStrip.kt:287-395`: `Path` ve `Brush.horizontalGradient` `drawWithCache` içinde bir kez oluşturulur (`Path.reset()` + `withTransform`).
+   - `ui/components/EqCurveCanvas.kt:170-369`: Her karede oluşturulan `Path()`, `List(count)`, `PathEffect.dashPathEffect`, `Brush.verticalGradient`, `Stroke` tahsisleri kaldırılıp `FloatArray` + `Path.reset()` + `drawWithCache` yapısına alındı.
+   - `ui/screens/EqTab.kt:611-698`, `ui/components/FindBudsPanel.kt:272-298`, `ui/screens/DiscoveryScreen.kt:667-686`: tüm `Brush` / `Stroke` nesneleri `drawWithCache` içinde önbelleklendi.
+
+3. **Görünmeyen / arka plandaki sonsuz animasyonların duraklatılması ve konsolidasyonu (Kural #3):**
+   - `ui/theme/Motion.kt:54-114` & `ui/theme/Theme.kt:249-256`: `LocalAppResumed` (`ON_RESUME`/`ON_PAUSE`), `LocalScreenActive` ve `shouldRunAmbientAnimations()` eklendi.
+   - `ui/QcyApp.kt:378, 640`: Yalnızca aktif aşama ve aktif sekme için `LocalScreenActive = true` sağlanır; sekmeler arası geçişte arka plandaki sekmelerin sonsuz animasyonları ve jiroskop sensörü anında durur.
+   - `ui/screens/HomeTab.kt:141-162`: `LazyListState` üzerinden `heroVisible` izlenir; `HomeTab` genelinde **tek** paylaşılan `InfiniteTransition` (`homeSharedAmbient`) Hero + ANC atmosferi + Pil şeridini birlikte sürer (ekran dışına kaydırılınca 0 aktif).
+   - `ui/screens/DiscoveryScreen.kt:96-123`: Radar rozeti ve tüm `FoundDeviceRow` thumbnail'leri N yerine **tek** paylaşılan `InfiniteTransition` (`discoveryShared`) kullanır.
+   - `ui/components/EarbudVisual.kt:713-736, 896-918`, `ui/components/FindBudsPanel.kt:79-101`, `ui/components/BatteryStrip.kt:100-115`: Çoklu `InfiniteTransition`'lar bileşen başına tek örneğe indirildi.
+
+4. **Blur yasağı ve Coil görsel optimizasyonu (Kural #4, #5):**
+   - Uygulama genelinde `Modifier.blur` / `RenderEffect` bulanıklığı hiç kullanılmadı; tüm ışıltı ve gölgeler önbellekli radyal gradyan ve katmanlı çizgilerle üretildi.
+   - `ui/components/EarbudVisual.kt:1049-1068, 1110-1135, 1170-1195`: Tüm Coil `ImageRequest` çağrılarına ekran piksel boyutuna eşit `.size(sizePx, sizePx)` + `.precision(Precision.INEXACT)` + `.crossfade(true)` eklendi. Yedek vektör görünürlüğü `if (!loaded.value)` yerine `Modifier.drawWithContent { if (showFallback.value) drawContent() }` ile çizim fazına alınarak görsel yükleme anındaki recomposition duraksaması ortadan kaldırıldı.
+
+5. **Liste kararlılığı ve geçişlerde sıfır relayout (Kural #6, #7):**
+   - Tüm `LazyColumn` ve `LazyRow` öğelerine (`HomeTab.kt`, `EqTab.kt`, `GesturesTab.kt`, `SettingsTab.kt`, `DiscoveryScreen.kt`, `QcyDialogs.kt`) `key` yanında `contentType` eklendi.
+   - `SharedTransitionLayout` içindeki cihaz başlığı `sharedBounds` çağrılarına (`HomeTab.kt:452-460`, `DiscoveryScreen.kt:475-483`) `ResizeMode.ScaleToBounds(...)` verilerek metnin her karede yeniden ölçülmesi engellendi; `AnimatedContent` geçişlerine `SizeTransform(clip = false)` eklendi.
+
+### Derleme Doğrulaması
+- `gradlew.bat --offline -q assembleDebug assembleRelease testDebugUnitTest` komutuyla debug APK, R8 açık release APK ve birim testler doğrulandı.

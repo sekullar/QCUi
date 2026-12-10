@@ -1,6 +1,7 @@
 package com.seku.qcy.ui.components
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -39,6 +40,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.seku.qcy.core.Option
 import com.seku.qcy.ui.icons.QcyIcons
+import com.seku.qcy.ui.theme.rememberQcyHaptics
+import com.seku.qcy.ui.theme.springPressScale
 
 /**
  * Uyarılı veya yıkıcı eylemler için onay diyaloğu.
@@ -188,6 +191,7 @@ fun OptionPickerSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptics = rememberQcyHaptics()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -226,17 +230,25 @@ fun OptionPickerSheet(
                 items(
                     items = options,
                     key = { it.value },
+                    contentType = { "option_row" },
                 ) { option ->
                     val isSelected = option.value == selectedValue
+                    val interaction = remember { MutableInteractionSource() }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 54.dp)
                             .padding(horizontal = 12.dp, vertical = 2.dp)
+                            .springPressScale(interaction, pressedScale = 0.98f)
                             .clip(RoundedCornerShape(14.dp))
                             .clickable(
+                                interactionSource = interaction,
+                                indication = null,
                                 role = Role.RadioButton,
-                                onClick = { onSelect(option) },
+                                onClick = {
+                                    haptics.click()
+                                    onSelect(option)
+                                },
                             )
                             .semantics { selected = isSelected }
                             .padding(horizontal = 12.dp, vertical = 12.dp),

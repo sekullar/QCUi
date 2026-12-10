@@ -4,7 +4,14 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,6 +34,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,8 +48,10 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,7 +59,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -66,8 +79,11 @@ import com.seku.qcy.core.FindItem
 import com.seku.qcy.core.GesturesItem
 import com.seku.qcy.core.PanelAction
 import com.seku.qcy.core.ToggleItem
+import com.seku.qcy.ui.components.AncAtmosphereBackground
 import com.seku.qcy.ui.components.AncControlCard
 import com.seku.qcy.ui.components.AncVisualState
+import com.seku.qcy.ui.components.AnimatedColorBox
+import com.seku.qcy.ui.components.AnimatedColorText
 import com.seku.qcy.ui.components.BatteryStrip
 import com.seku.qcy.ui.components.EarbudSide
 import com.seku.qcy.ui.components.EarbudsHeroVisual
@@ -78,11 +94,20 @@ import com.seku.qcy.ui.components.QcyCard
 import com.seku.qcy.ui.components.QcyConfirmDialog
 import com.seku.qcy.ui.components.QcySectionHeader
 import com.seku.qcy.ui.icons.QcyIcons
+import com.seku.qcy.ui.theme.GyroTiltState
 import com.seku.qcy.ui.theme.LocalAnimationsEnabled
 import com.seku.qcy.ui.theme.QcyMotion
 import com.seku.qcy.ui.theme.QcyTheme
 import com.seku.qcy.ui.theme.press3dTilt
+import com.seku.qcy.ui.theme.rememberGyroTiltState
+import com.seku.qcy.ui.theme.rememberQcyHaptics
+import com.seku.qcy.ui.theme.shouldRunAmbientAnimations
 import com.seku.qcy.ui.theme.springPressScale
+import com.seku.qcy.ui.theme.staggeredCardEntry
+import kotlinx.coroutines.delay
+import kotlin.math.PI
+
+private const val HOME_TWO_PI = (2.0 * PI).toFloat()
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
@@ -101,6 +126,8 @@ fun HomeTab(
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
+    val haptics = rememberQcyHaptics()
+
     // Bu HomeTab örneği boyunca uçuş niyetini sabitle; sekme dönüşlerinde tekrar tetiklenmesin
     val shouldAnimateHero = remember(device.id) { playHeroFlyIn }
     val fromConnecting = remember(device.id) { cameFromConnecting }
@@ -108,6 +135,30 @@ fun HomeTab(
         if (shouldAnimateHero) {
             onHeroFlyInStarted()
         }
+    }
+
+    val listState = rememberLazyListState()
+    // Hero kartı ekran dışına kaydırıldığında sonsuz animasyonlar ve jiroskop sensörü duraklatılır
+    val heroVisible by remember {
+        derivedStateOf { listState.firstVisibleItemIndex == 0 }
+    }
+    val gyroTilt = rememberGyroTiltState(active = heroVisible)
+
+    // HomeTab geneli için TEK paylaşılan InfiniteTransition (Hero süzülme + ANC atmosferi + Pil sıvı dalgası)
+    val heroAmbientActive = shouldRunAmbientAnimations(extraCondition = heroVisible)
+    val sharedAmbientPhase: State<Float> = if (heroAmbientActive) {
+        val infinite = rememberInfiniteTransition(label = "homeSharedAmbient")
+        infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = HOME_TWO_PI,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3800, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "homeSharedPhase",
+        )
+    } else {
+        remember { mutableFloatStateOf(0f) }
     }
 
     val ancItems by remember(device.panel) {
@@ -157,14 +208,15 @@ fun HomeTab(
             contentAlignment = Alignment.TopCenter,
         ) {
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .widthIn(max = 640.dp)
                     .fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // 1. Kulaklık sahnesi + pil kartı
-                item(key = "hero_stage") {
+                // 1. Kulaklık sahnesi + ANC atmosferi + sıvı pil kartı
+                item(key = "hero_stage", contentType = "hero_stage") {
                     HeroBatteryCard(
                         device = device,
                         ancVisualState = ancVisualState,
@@ -172,8 +224,14 @@ fun HomeTab(
                         ringingRight = findItem?.ringingRight == true,
                         playFlyIn = shouldAnimateHero,
                         cameFromConnecting = fromConnecting,
+                        gyroTilt = gyroTilt,
+                        sharedPhaseState = sharedAmbientPhase,
                         sharedTransitionScope = sharedTransitionScope,
                         animatedVisibilityScope = animatedVisibilityScope,
+                        modifier = Modifier.staggeredCardEntry(
+                            index = 0,
+                            enabled = !shouldAnimateHero,
+                        ),
                     )
                 }
 
@@ -181,12 +239,14 @@ fun HomeTab(
                 items(
                     items = ancItems,
                     key = { "anc_${it.id}" },
+                    contentType = { "anc_card" },
                 ) { anc ->
                     AncControlCard(
                         item = anc,
                         onSelect = { mode, scene ->
                             onAction(PanelAction.SetAnc(anc.id, mode, scene))
                         },
+                        modifier = Modifier.staggeredCardEntry(index = 1),
                     )
                 }
 
@@ -194,39 +254,53 @@ fun HomeTab(
                 items(
                     items = eqItems,
                     key = { "eq_quick_${it.id}" },
+                    contentType = { "quick_eq_card" },
                 ) { eq ->
                     QuickEqCard(
                         item = eq,
                         onSelectPreset = { preset ->
+                            haptics.click()
                             if (!preset.warning.isNullOrBlank()) {
                                 pendingEqPreset = eq.id to preset
                             } else {
                                 onAction(PanelAction.SelectEqPreset(eq.id, preset.id))
                             }
                         },
-                        onOpenFullEq = onOpenEq,
+                        onOpenFullEq = {
+                            haptics.tick()
+                            onOpenEq()
+                        },
+                        modifier = Modifier.staggeredCardEntry(index = 2),
                     )
                 }
 
-                // 4. Hızlı anahtarlar (uyarısız günlük modlar: ör. Oyun modu, Uyku modu)
+                // 4. Hızlı anahtarlar
                 if (quickToggles.isNotEmpty()) {
-                    item(key = "quick_toggles") {
+                    item(key = "quick_toggles", contentType = "quick_toggles") {
                         QuickTogglesCard(
                             toggles = quickToggles,
                             onToggle = { item, next ->
+                                haptics.click()
                                 onAction(PanelAction.SetToggle(item.id, next))
                             },
+                            modifier = Modifier.staggeredCardEntry(index = 3),
                         )
                     }
                 }
 
-                // 5. Kısayollar (Dokunmatik, Kulaklığımı bul, Tüm ayarlar)
-                item(key = "shortcuts_header") {
-                    QcySectionHeader(title = "Diğer özellikler")
+                // 5. Kısayollar
+                item(key = "shortcuts_header", contentType = "section_header") {
+                    QcySectionHeader(
+                        title = "Diğer özellikler",
+                        modifier = Modifier.staggeredCardEntry(index = 4),
+                    )
                 }
 
-                item(key = "shortcuts_grid") {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item(key = "shortcuts_grid", contentType = "shortcuts_grid") {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.staggeredCardEntry(index = 4),
+                    ) {
                         if (gesturesItem != null) {
                             val activeSummary = remember(gesturesItem) {
                                 gesturesItem!!.gestures.firstOrNull { g ->
@@ -240,7 +314,10 @@ fun HomeTab(
                                 icon = QcyIcons.TouchGesture,
                                 title = gesturesItem!!.title,
                                 subtitle = activeSummary,
-                                onClick = onOpenGestures,
+                                onClick = {
+                                    haptics.tick()
+                                    onOpenGestures()
+                                },
                             )
                         }
 
@@ -251,7 +328,10 @@ fun HomeTab(
                                 title = findItem!!.title,
                                 subtitle = if (ringing) "Ses çalıyor · Durdurmak için dokunun" else "Sol veya sağ kulaklığı sesle bulun",
                                 highlighted = ringing,
-                                onClick = { showFindSheet = true },
+                                onClick = {
+                                    haptics.tick()
+                                    showFindSheet = true
+                                },
                             )
                         }
 
@@ -259,7 +339,10 @@ fun HomeTab(
                             icon = QcyIcons.Settings,
                             title = "Tüm cihaz ayarları",
                             subtitle = "Ses dengesi, LDAC, çift cihaz, takma algılama ve sıfırlama",
-                            onClick = onOpenSettings,
+                            onClick = {
+                                haptics.tick()
+                                onOpenSettings()
+                            },
                         )
                     }
                 }
@@ -326,13 +409,28 @@ private fun HeroBatteryCard(
     ringingRight: Boolean,
     playFlyIn: Boolean,
     cameFromConnecting: Boolean,
+    gyroTilt: GyroTiltState,
+    sharedPhaseState: State<Float>,
     sharedTransitionScope: SharedTransitionScope?,
     animatedVisibilityScope: AnimatedVisibilityScope?,
+    modifier: Modifier = Modifier,
 ) {
     val ext = QcyTheme.extendedColors
     val animationsEnabled = LocalAnimationsEnabled.current
     val modelSubtitle = device.model?.title?.takeIf { !it.equals(device.name, ignoreCase = true) }
     var pressedSide by remember { mutableStateOf<EarbudSide?>(null) }
+
+    // Bağlantı başarı anında "Bağlı" rozetinde mikro yerine oturma darbesi
+    val badgeSnapScale = remember(device.id) { Animatable(1f) }
+    LaunchedEffect(device.id, playFlyIn, animationsEnabled) {
+        if (playFlyIn && animationsEnabled) {
+            delay(235L)
+            badgeSnapScale.animateTo(1.10f, tween(durationMillis = 100))
+            badgeSnapScale.animateTo(1f, QcyMotion.floatBouncy)
+        } else {
+            badgeSnapScale.snapTo(1f)
+        }
+    }
 
     val boundsTransform = remember(animationsEnabled) {
         { _: Rect, _: Rect ->
@@ -341,6 +439,7 @@ private fun HeroBatteryCard(
     }
 
     QcyCard(
+        modifier = modifier,
         contentPadding = PaddingValues(18.dp),
     ) {
         Row(
@@ -355,6 +454,10 @@ private fun HeroBatteryCard(
                             sharedContentState = rememberSharedContentState(key = HeroSharedKeys.DEVICE_TITLE),
                             animatedVisibilityScope = animatedVisibilityScope,
                             boundsTransform = boundsTransform,
+                            resizeMode = SharedTransitionScope.ResizeMode.ScaleToBounds(
+                                contentScale = ContentScale.Fit,
+                                alignment = Alignment.CenterStart,
+                            ),
                         )
                     }
                 } else {
@@ -380,9 +483,14 @@ private fun HeroBatteryCard(
 
             Spacer(Modifier.width(12.dp))
 
-            // Bağlı durum rozeti
+            // Bağlı durum rozeti (yerine oturma darbesi graphicsLayer içinde)
             Row(
                 modifier = Modifier
+                    .graphicsLayer {
+                        val s = badgeSnapScale.value
+                        scaleX = s
+                        scaleY = s
+                    }
                     .clip(CircleShape)
                     .background(ext.statusConnectedContainer)
                     .padding(horizontal = 10.dp, vertical = 5.dp),
@@ -405,17 +513,20 @@ private fun HeroBatteryCard(
 
         Spacer(Modifier.height(14.dp))
 
-        // Mat akustik sahne zemini arkada, kulaklıklar iki yandan kesilmeden 3B uçarak yerleşir
+        // Canlı ANC atmosfer zemini arkada (API 33+ AGSL RuntimeShader / API 29-32 gradyan yedek),
+        // kulaklıklar iki yandan kesilmeden 3B uçarak ve jiroskop paralaksıyla yerleşir.
         Box(
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center,
         ) {
-            Box(
+            AncAtmosphereBackground(
+                ancKind = ancVisualState?.kind,
+                phaseState = sharedPhaseState,
+                gyroTilt = gyroTilt,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(126.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                    .height(132.dp)
+                    .clip(RoundedCornerShape(18.dp)),
             )
             EarbudsHeroVisual(
                 model = device.model,
@@ -428,6 +539,8 @@ private fun HeroBatteryCard(
                 pressedSide = pressedSide,
                 ringingLeft = ringingLeft,
                 ringingRight = ringingRight,
+                gyroTilt = gyroTilt,
+                externalFloatPhase = sharedPhaseState,
                 sharedTransitionScope = sharedTransitionScope,
                 animatedVisibilityScope = animatedVisibilityScope,
                 modifier = Modifier.padding(vertical = 8.dp),
@@ -439,6 +552,7 @@ private fun HeroBatteryCard(
             BatteryStrip(
                 battery = device.battery,
                 animateInitialSweep = playFlyIn,
+                externalWavePhase = sharedPhaseState,
                 onSidePressed = { side -> pressedSide = side },
             )
         }
@@ -450,6 +564,7 @@ private fun QuickEqCard(
     item: EqItem,
     onSelectPreset: (EqPreset) -> Unit,
     onOpenFullEq: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val activeLabel = remember(item.currentPreset, item.presets) {
         when (item.currentPreset) {
@@ -459,7 +574,7 @@ private fun QuickEqCard(
         }
     }
 
-    QcyCard {
+    QcyCard(modifier = modifier) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -521,6 +636,7 @@ private fun QuickEqCard(
                 items(
                     items = item.presets,
                     key = { it.id },
+                    contentType = { "eq_preset_chip" },
                 ) { preset ->
                     val isSelected = item.currentPreset == preset.id
                     QuickEqPresetChip(
@@ -530,7 +646,7 @@ private fun QuickEqCard(
                     )
                 }
                 if (item.currentPreset == EqItem.CUSTOM_PRESET) {
-                    item(key = "custom_pill") {
+                    item(key = "custom_pill", contentType = "eq_preset_chip") {
                         QuickEqPresetChip(
                             label = "Özel",
                             selected = true,
@@ -549,27 +665,43 @@ private fun QuickEqPresetChip(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val animationsEnabled = LocalAnimationsEnabled.current
     val interaction = remember { MutableInteractionSource() }
-    val bgColor by animateColorAsState(
+    val colorSpec = QcyMotion.respectAccessibility(animationsEnabled, QcyMotion.snappySpring<Color>())
+    val bgColorState = animateColorAsState(
         targetValue = if (selected) {
             MaterialTheme.colorScheme.primary
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow
         },
-        animationSpec = QcyMotion.snappySpring(),
+        animationSpec = colorSpec,
         label = "eqChipBg_$label",
     )
-    val textColor by animateColorAsState(
+    val borderColorState = animateColorAsState(
+        targetValue = if (selected) {
+            Color.Transparent
+        } else {
+            MaterialTheme.colorScheme.outlineVariant
+        },
+        animationSpec = colorSpec,
+        label = "eqChipBorder_$label",
+    )
+    val textColorState = animateColorAsState(
         targetValue = if (selected) {
             MaterialTheme.colorScheme.onPrimary
         } else {
             MaterialTheme.colorScheme.onSurface
         },
-        animationSpec = QcyMotion.snappySpring(),
+        animationSpec = colorSpec,
         label = "eqChipText_$label",
     )
 
-    Surface(
+    AnimatedColorBox(
+        backgroundColor = bgColorState,
+        borderColor = borderColorState,
+        borderWidth = 1.dp,
+        cornerRadius = 14.dp,
+        shape = RoundedCornerShape(14.dp),
         modifier = Modifier
             .heightIn(min = 48.dp)
             .springPressScale(interaction, pressedScale = 0.96f)
@@ -580,18 +712,15 @@ private fun QuickEqPresetChip(
                 onClick = onClick,
             )
             .semantics { this.selected = selected },
-        shape = RoundedCornerShape(14.dp),
-        color = bgColor,
-        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Box(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
+            AnimatedColorText(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
-                color = textColor,
+                colorState = textColorState,
             )
         }
     }
@@ -601,8 +730,13 @@ private fun QuickEqPresetChip(
 private fun QuickTogglesCard(
     toggles: List<ToggleItem>,
     onToggle: (ToggleItem, Boolean) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
+    val animationsEnabled = LocalAnimationsEnabled.current
+    val colorSpec = QcyMotion.respectAccessibility(animationsEnabled, QcyMotion.snappySpring<Color>())
+
     QcyCard(
+        modifier = modifier,
         contentPadding = PaddingValues(14.dp),
     ) {
         Text(
@@ -618,26 +752,50 @@ private fun QuickTogglesCard(
             toggles.take(2).forEachIndexed { idx, toggle ->
                 val isOn = toggle.on == true
                 val interaction = remember { MutableInteractionSource() }
-                val bgColor by animateColorAsState(
+                val bgColorState = animateColorAsState(
                     targetValue = if (isOn) {
                         MaterialTheme.colorScheme.primaryContainer
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerLow
                     },
-                    animationSpec = QcyMotion.snappySpring(),
+                    animationSpec = colorSpec,
                     label = "quickToggleBg_${toggle.id}",
                 )
-                val borderColor by animateColorAsState(
+                val borderColorState = animateColorAsState(
                     targetValue = if (isOn) {
                         MaterialTheme.colorScheme.primary
                     } else {
                         MaterialTheme.colorScheme.outlineVariant
                     },
-                    animationSpec = QcyMotion.snappySpring(),
+                    animationSpec = colorSpec,
                     label = "quickToggleBorder_${toggle.id}",
                 )
+                val titleColorState = animateColorAsState(
+                    targetValue = if (isOn) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    animationSpec = colorSpec,
+                    label = "quickToggleTitle_${toggle.id}",
+                )
+                val statusColorState = animateColorAsState(
+                    targetValue = if (isOn) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    animationSpec = colorSpec,
+                    label = "quickToggleStatus_${toggle.id}",
+                )
 
-                Surface(
+                AnimatedColorBox(
+                    backgroundColor = bgColorState,
+                    borderColor = borderColorState,
+                    borderWidth = if (isOn) 1.5.dp else 1.dp,
+                    cornerRadius = 16.dp,
+                    shape = RoundedCornerShape(16.dp),
+                    contentAlignment = Alignment.CenterStart,
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 66.dp)
@@ -656,37 +814,26 @@ private fun QuickTogglesCard(
                         .semantics {
                             contentDescription = "${toggle.title}, ${if (isOn) "açık" else "kapalı"}"
                         },
-                    shape = RoundedCornerShape(16.dp),
-                    color = bgColor,
-                    border = BorderStroke(if (isOn) 1.5.dp else 1.dp, borderColor),
                 ) {
                     Column(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
-                        Text(
+                        AnimatedColorText(
                             text = toggle.title,
                             style = MaterialTheme.typography.titleSmall,
-                            color = if (isOn) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
+                            colorState = titleColorState,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
+                        AnimatedColorText(
                             text = when (toggle.on) {
                                 true -> "Açık"
                                 false -> "Kapalı"
                                 null -> "Bilinmiyor"
                             },
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (isOn) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
+                            colorState = statusColorState,
                         )
                     }
                 }

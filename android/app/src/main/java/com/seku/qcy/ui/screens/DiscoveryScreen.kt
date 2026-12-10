@@ -11,7 +11,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -30,7 +29,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -46,8 +45,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -71,9 +72,16 @@ import com.seku.qcy.ui.theme.LocalAnimationsEnabled
 import com.seku.qcy.ui.theme.QcyMotion
 import com.seku.qcy.ui.theme.QcyTheme
 import com.seku.qcy.ui.theme.press3dTilt
+import com.seku.qcy.ui.theme.rememberQcyHaptics
+import com.seku.qcy.ui.theme.shouldRunAmbientAnimations
+import kotlin.math.PI
+
+private const val DISCOVERY_TWO_PI = (2.0 * PI).toFloat()
 
 /**
  * Cihaz bulma ekranı (Idle ve Scanning durumları).
+ * Radar rozeti ve bulunan tüm cihaz satırları TEK paylaşılan `InfiniteTransition` ile sürülür;
+ * uygulama arka planda veya ekran aktif değilken otomatik duraklatılır.
  */
 @Composable
 fun DiscoveryScreen(
@@ -85,6 +93,36 @@ fun DiscoveryScreen(
     modifier: Modifier = Modifier,
 ) {
     val isScanning = status == ConnectionStatus.Scanning
+    val haptics = rememberQcyHaptics()
+    val scanAmbientActive = shouldRunAmbientAnimations(extraCondition = isScanning)
+
+    // Tek InfiniteTransition: radar halkası + tüm satır thumbnail'leri paylaşır (N yerine 1)
+    val radarProgressState: State<Float>
+    val thumbAlivePhaseState: State<Float>
+    if (scanAmbientActive) {
+        val infinite = rememberInfiniteTransition(label = "discoveryShared")
+        radarProgressState = infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1500, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "discoveryRadarProgress",
+        )
+        thumbAlivePhaseState = infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = DISCOVERY_TWO_PI,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "discoveryThumbPhase",
+        )
+    } else {
+        radarProgressState = remember { mutableFloatStateOf(0.4f) }
+        thumbAlivePhaseState = remember { mutableFloatStateOf(0f) }
+    }
 
     Box(
         modifier = modifier
@@ -125,7 +163,10 @@ fun DiscoveryScreen(
                 }
 
                 OutlinedButton(
-                    onClick = if (isScanning) onStopScan else onStartScan,
+                    onClick = {
+                        haptics.click()
+                        if (isScanning) onStopScan() else onStartScan()
+                    },
                     modifier = Modifier.heightIn(min = 48.dp),
                     shape = MaterialTheme.shapes.medium,
                 ) {
@@ -143,15 +184,17 @@ fun DiscoveryScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                item(key = "scan_banner") {
+                item(key = "scan_banner", contentType = "scan_banner") {
                     ScanStatusBanner(
                         isScanning = isScanning,
                         foundCount = found.size,
+                        radarProgressState = radarProgressState,
+                        animated = scanAmbientActive,
                     )
                 }
 
                 if (found.isEmpty()) {
-                    item(key = "empty_hint") {
+                    item(key = "empty_hint", contentType = "empty_hint") {
                         QcyCard(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                         ) {
@@ -183,7 +226,10 @@ fun DiscoveryScreen(
                                 if (!isScanning) {
                                     Spacer(Modifier.height(4.dp))
                                     Button(
-                                        onClick = onStartScan,
+                                        onClick = {
+                                            haptics.click()
+                                            onStartScan()
+                                        },
                                         modifier = Modifier.heightIn(min = 48.dp),
                                         shape = MaterialTheme.shapes.medium,
                                     ) {
@@ -194,14 +240,20 @@ fun DiscoveryScreen(
                         }
                     }
                 } else {
-                    items(
+                    itemsIndexed(
                         items = found,
-                        key = { it.id },
-                    ) { device ->
+                        key = { _, d -> d.id },
+                        contentType = { _, _ -> "found_device_row" },
+                    ) { index, device ->
                         FoundDeviceRow(
                             device = device,
                             isScanning = isScanning,
-                            onClick = { onSelectDevice(device) },
+                            sharedAlivePhase = thumbAlivePhaseState,
+                            phaseOffset = index * 0.9f,
+                            onClick = {
+                                haptics.click()
+                                onSelectDevice(device)
+                            },
                             modifier = Modifier.animateItem(
                                 fadeInSpec = QcyMotion.floatGentle,
                                 placementSpec = QcyMotion.intOffsetGentle,
@@ -218,6 +270,8 @@ fun DiscoveryScreen(
 private fun ScanStatusBanner(
     isScanning: Boolean,
     foundCount: Int,
+    radarProgressState: State<Float>,
+    animated: Boolean,
 ) {
     QcyCard(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -227,7 +281,11 @@ private fun ScanStatusBanner(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            AcousticRadarBadge(active = isScanning)
+            AcousticRadarBadge(
+                active = isScanning,
+                progressState = radarProgressState,
+                animated = animated,
+            )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = when {
@@ -257,6 +315,8 @@ private fun ScanStatusBanner(
 private fun FoundDeviceRow(
     device: FoundDevice,
     isScanning: Boolean,
+    sharedAlivePhase: State<Float>,
+    phaseOffset: Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -304,6 +364,8 @@ private fun FoundDeviceRow(
                     model = device.model,
                     size = 46.dp,
                     alive = isScanning,
+                    externalAlivePhase = sharedAlivePhase,
+                    phaseOffset = phaseOffset,
                 )
             }
 
@@ -363,6 +425,7 @@ fun ConnectingScreen(
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
     val animationsEnabled = LocalAnimationsEnabled.current
+    val haptics = rememberQcyHaptics()
     val boundsTransform = remember(animationsEnabled) {
         { _: Rect, _: Rect ->
             if (animationsEnabled) QcyMotion.boundsSpring else snap()
@@ -401,6 +464,10 @@ fun ConnectingScreen(
                             sharedContentState = rememberSharedContentState(key = HeroSharedKeys.DEVICE_TITLE),
                             animatedVisibilityScope = animatedVisibilityScope,
                             boundsTransform = boundsTransform,
+                            resizeMode = SharedTransitionScope.ResizeMode.ScaleToBounds(
+                                contentScale = ContentScale.Fit,
+                                alignment = Alignment.Center,
+                            ),
                         )
                     }
                 } else {
@@ -429,7 +496,10 @@ fun ConnectingScreen(
             Spacer(Modifier.height(8.dp))
 
             OutlinedButton(
-                onClick = onCancel,
+                onClick = {
+                    haptics.click()
+                    onCancel()
+                },
                 modifier = Modifier
                     .widthIn(min = 160.dp)
                     .heightIn(min = 48.dp),
@@ -457,6 +527,7 @@ fun DisconnectedScreen(
     onStartScan: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val haptics = rememberQcyHaptics()
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -528,7 +599,10 @@ fun DisconnectedScreen(
 
             if (canReconnect) {
                 Button(
-                    onClick = onReconnect,
+                    onClick = {
+                        haptics.click()
+                        onReconnect()
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 52.dp),
@@ -540,7 +614,10 @@ fun DisconnectedScreen(
                     )
                 }
                 OutlinedButton(
-                    onClick = onStartScan,
+                    onClick = {
+                        haptics.click()
+                        onStartScan()
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 52.dp),
@@ -553,7 +630,10 @@ fun DisconnectedScreen(
                 }
             } else {
                 Button(
-                    onClick = onStartScan,
+                    onClick = {
+                        haptics.click()
+                        onStartScan()
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 52.dp),
@@ -570,41 +650,37 @@ fun DisconnectedScreen(
 }
 
 @Composable
-private fun AcousticRadarBadge(active: Boolean) {
-    val animationsEnabled = LocalAnimationsEnabled.current
+private fun AcousticRadarBadge(
+    active: Boolean,
+    progressState: State<Float>,
+    animated: Boolean,
+) {
     val primary = MaterialTheme.colorScheme.primary
     val container = MaterialTheme.colorScheme.primaryContainer
-    val progressState: State<Float> = if (active && animationsEnabled) {
-        val transition = rememberInfiniteTransition(label = "scanRadar")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1500, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "scanRadarProgress",
-        )
-    } else {
-        remember { mutableFloatStateOf(0.4f) }
-    }
 
     Box(
         modifier = Modifier.size(48.dp),
         contentAlignment = Alignment.Center,
     ) {
         if (active) {
-            Canvas(modifier = Modifier.size(48.dp)) {
-                val maxR = size.minDimension / 2f
-                val progress = progressState.value
-                val r = if (animationsEnabled) maxR * (0.4f + 0.6f * progress) else maxR * 0.88f
-                val alpha = if (animationsEnabled) (1f - progress) * 0.55f else 0.30f
-                drawCircle(
-                    color = primary.copy(alpha = alpha),
-                    radius = r,
-                    style = Stroke(width = 2.dp.toPx()),
-                )
-            }
+            Spacer(
+                modifier = Modifier
+                    .size(48.dp)
+                    .drawWithCache {
+                        val maxR = size.minDimension / 2f
+                        val ringStroke = Stroke(width = 2.dp.toPx())
+                        onDrawBehind {
+                            val progress = progressState.value
+                            val r = if (animated) maxR * (0.4f + 0.6f * progress) else maxR * 0.88f
+                            val alpha = if (animated) (1f - progress) * 0.55f else 0.30f
+                            drawCircle(
+                                color = primary.copy(alpha = alpha),
+                                radius = r,
+                                style = ringStroke,
+                            )
+                        }
+                    },
+            )
         }
         Box(
             modifier = Modifier

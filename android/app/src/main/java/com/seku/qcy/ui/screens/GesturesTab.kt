@@ -1,8 +1,11 @@
 package com.seku.qcy.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -23,7 +26,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,6 +47,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -57,14 +62,19 @@ import com.seku.qcy.core.Gesture
 import com.seku.qcy.core.GestureSlot
 import com.seku.qcy.core.GesturesItem
 import com.seku.qcy.core.PanelAction
+import com.seku.qcy.ui.components.AnimatedColorText
+import com.seku.qcy.ui.components.AnimatedTintIcon
 import com.seku.qcy.ui.components.OptionPickerSheet
 import com.seku.qcy.ui.components.QcyCard
 import com.seku.qcy.ui.components.QcyRowDivider
 import com.seku.qcy.ui.components.QcySectionHeader
 import com.seku.qcy.ui.icons.QcyIcons
+import com.seku.qcy.ui.theme.LocalAnimationsEnabled
 import com.seku.qcy.ui.theme.QcyMotion
 import com.seku.qcy.ui.theme.QcyTheme
+import com.seku.qcy.ui.theme.rememberQcyHaptics
 import com.seku.qcy.ui.theme.springPressScale
+import com.seku.qcy.ui.theme.staggeredCardEntry
 
 private data class ActiveGestureEdit(
     val itemId: String,
@@ -93,6 +103,9 @@ fun GesturesTab(
         return
     }
 
+    val animationsEnabled = LocalAnimationsEnabled.current
+    val haptics = rememberQcyHaptics()
+
     // 0 = Sol kulaklık, 1 = Sağ kulaklık
     var selectedSide by rememberSaveable { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf<ActiveGestureEdit?>(null) }
@@ -109,16 +122,21 @@ fun GesturesTab(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // Sol / Sağ yaylanan geçiş çubuğu
-            item(key = "side_switcher") {
+            item(key = "side_switcher", contentType = "side_switcher") {
                 SideSegmentedBar(
                     selectedSide = selectedSide,
-                    onSelectSide = { selectedSide = it },
+                    onSelectSide = { nextSide ->
+                        if (nextSide != selectedSide) haptics.click()
+                        selectedSide = nextSide
+                    },
+                    modifier = Modifier.staggeredCardEntry(index = 0),
                 )
             }
 
             items(
                 items = gesturesItems,
                 key = { it.id },
+                contentType = { "gestures_group" },
             ) { item ->
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (!item.info.isNullOrBlank()) {
@@ -126,7 +144,9 @@ fun GesturesTab(
                             text = item.info,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 4.dp),
+                            modifier = Modifier
+                                .padding(horizontal = 4.dp)
+                                .staggeredCardEntry(index = 1),
                         )
                     }
 
@@ -135,12 +155,18 @@ fun GesturesTab(
                         AnimatedContent(
                             targetState = selectedSide,
                             transitionSpec = {
-                                val dir = if (targetState > initialState) 1 else -1
-                                (fadeIn(QcyMotion.floatSnappy) + slideInHorizontally(QcyMotion.intOffsetGentle) { it / 6 * dir })
-                                    .togetherWith(
-                                        fadeOut(QcyMotion.floatSnappy) + slideOutHorizontally(QcyMotion.intOffsetGentle) { -it / 6 * dir },
-                                    )
+                                if (!animationsEnabled) {
+                                    EnterTransition.None togetherWith ExitTransition.None
+                                } else {
+                                    val dir = if (targetState > initialState) 1 else -1
+                                    ((fadeIn(QcyMotion.floatSnappy) + slideInHorizontally(QcyMotion.intOffsetGentle) { it / 6 * dir })
+                                        .togetherWith(
+                                            fadeOut(QcyMotion.floatSnappy) + slideOutHorizontally(QcyMotion.intOffsetGentle) { -it / 6 * dir },
+                                        ))
+                                        .using(SizeTransform(clip = false))
+                                }
                             },
+                            modifier = Modifier.staggeredCardEntry(index = 1),
                             label = "gestureSideTransition_${item.id}",
                         ) { side ->
                             val isLeft = side == 0
@@ -153,6 +179,7 @@ fun GesturesTab(
                                         slot = slot,
                                         onClick = {
                                             if (slot != null && slot.options.isNotEmpty()) {
+                                                haptics.tick()
                                                 editing = ActiveGestureEdit(
                                                     itemId = item.id,
                                                     gestureLabel = gesture.label,
@@ -172,8 +199,12 @@ fun GesturesTab(
 
                     // Çağrı sırasındaki sabit hareketler
                     if (item.callGestures.isNotEmpty()) {
-                        QcySectionHeader(title = "Çağrı sırasında")
+                        QcySectionHeader(
+                            title = "Çağrı sırasında",
+                            modifier = Modifier.staggeredCardEntry(index = 2),
+                        )
                         QcyCard(
+                            modifier = Modifier.staggeredCardEntry(index = 2),
                             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                             contentPadding = PaddingValues(vertical = 8.dp),
                         ) {
@@ -236,9 +267,13 @@ fun GesturesTab(
 private fun SideSegmentedBar(
     selectedSide: Int,
     onSelectSide: (Int) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
+    val animationsEnabled = LocalAnimationsEnabled.current
+    val colorSpec = QcyMotion.respectAccessibility(animationsEnabled, QcyMotion.snappySpring<Color>())
+
     BoxWithConstraints(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(56.dp)
             .clip(RoundedCornerShape(16.dp))
@@ -246,14 +281,17 @@ private fun SideSegmentedBar(
             .padding(4.dp),
     ) {
         val halfW = maxWidth / 2
-        val offsetX by animateDpAsState(
-            targetValue = halfW * selectedSide,
-            animationSpec = QcyMotion.dpSnappy,
-            label = "sideThumbOffset",
+        val halfWPx = with(LocalDensity.current) { halfW.toPx() }
+        val thumbFractionState = animateFloatAsState(
+            targetValue = selectedSide.toFloat(),
+            animationSpec = QcyMotion.respectAccessibility(animationsEnabled, QcyMotion.floatSnappy),
+            label = "sideThumbFraction",
         )
         Surface(
             modifier = Modifier
-                .offset(x = offsetX)
+                .graphicsLayer {
+                    translationX = thumbFractionState.value * halfWPx
+                }
                 .width(halfW)
                 .fillMaxHeight(),
             shape = RoundedCornerShape(12.dp),
@@ -261,18 +299,21 @@ private fun SideSegmentedBar(
         ) {}
 
         Row(modifier = Modifier.fillMaxSize()) {
-            listOf(
-                Triple(0, "Sol kulaklık", QcyIcons.EarbudLeft),
-                Triple(1, "Sağ kulaklık", QcyIcons.EarbudRight),
-            ).forEach { (idx, label, icon) ->
+            val sides = remember {
+                listOf(
+                    Triple(0, "Sol kulaklık", QcyIcons.EarbudLeft),
+                    Triple(1, "Sağ kulaklık", QcyIcons.EarbudRight),
+                )
+            }
+            sides.forEach { (idx, label, icon) ->
                 val isSelected = selectedSide == idx
-                val color by animateColorAsState(
+                val colorState = animateColorAsState(
                     targetValue = if (isSelected) {
                         MaterialTheme.colorScheme.onPrimary
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                    animationSpec = QcyMotion.snappySpring(),
+                    animationSpec = colorSpec,
                     label = "sideTextColor_$idx",
                 )
                 val interaction = remember { MutableInteractionSource() }
@@ -292,17 +333,17 @@ private fun SideSegmentedBar(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
+                    AnimatedTintIcon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = color,
-                        modifier = Modifier.size(18.dp),
+                        tintState = colorState,
+                        size = 18.dp,
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text(
+                    AnimatedColorText(
                         text = label,
                         style = MaterialTheme.typography.labelLarge,
-                        color = color,
+                        colorState = colorState,
                     )
                 }
             }
@@ -316,6 +357,7 @@ private fun GestureAssignmentRow(
     slot: GestureSlot?,
     onClick: () -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
     val selectedLabel = remember(slot) {
         when {
             slot == null -> "Kullanılamıyor"
@@ -329,7 +371,10 @@ private fun GestureAssignmentRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
+            .springPressScale(interaction, pressedScale = 0.985f)
             .clickable(
+                interactionSource = interaction,
+                indication = null,
                 enabled = enabled,
                 role = Role.Button,
                 onClick = onClick,

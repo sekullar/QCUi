@@ -2,6 +2,7 @@ package com.seku.qcy.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,6 +61,9 @@ import com.seku.qcy.ui.components.QcySectionHeader
 import com.seku.qcy.ui.components.RenameDeviceDialog
 import com.seku.qcy.ui.icons.QcyIcons
 import com.seku.qcy.ui.theme.QcyTheme
+import com.seku.qcy.ui.theme.rememberQcyHaptics
+import com.seku.qcy.ui.theme.springPressScale
+import com.seku.qcy.ui.theme.staggeredCardEntry
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -69,6 +74,7 @@ fun SettingsTab(
     onDisconnect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val haptics = rememberQcyHaptics()
     val balanceItems by remember(device.panel) {
         derivedStateOf { device.panel.filterIsInstance<BalanceItem>() }
     }
@@ -107,31 +113,51 @@ fun SettingsTab(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            var staggerSlot = 0
+
             // 1. Kanal dengesi (BalanceItem)
             if (balanceItems.isNotEmpty()) {
-                item(key = "hdr_balance") { QcySectionHeader(title = "Ses ve denge") }
+                val slot = staggerSlot++
+                item(key = "hdr_balance", contentType = "section_header") {
+                    QcySectionHeader(
+                        title = "Ses ve denge",
+                        modifier = Modifier.staggeredCardEntry(index = slot),
+                    )
+                }
                 items(
                     items = balanceItems,
                     key = { "bal_${it.id}" },
+                    contentType = { "balance_card" },
                 ) { balance ->
                     BalanceControlCard(
                         item = balance,
                         onCommit = { nextValue ->
                             onAction(PanelAction.SetBalance(balance.id, nextValue))
                         },
+                        modifier = Modifier.staggeredCardEntry(index = slot),
                     )
                 }
             }
 
             // 2. Özellik anahtarları (ToggleItem)
             if (toggleItems.isNotEmpty()) {
-                item(key = "hdr_toggles") { QcySectionHeader(title = "Özellikler") }
-                item(key = "card_toggles") {
-                    QcyCard(contentPadding = PaddingValues(vertical = 4.dp)) {
+                val slot = staggerSlot++
+                item(key = "hdr_toggles", contentType = "section_header") {
+                    QcySectionHeader(
+                        title = "Özellikler",
+                        modifier = Modifier.staggeredCardEntry(index = slot),
+                    )
+                }
+                item(key = "card_toggles", contentType = "toggles_card") {
+                    QcyCard(
+                        modifier = Modifier.staggeredCardEntry(index = slot),
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                    ) {
                         toggleItems.forEachIndexed { index, toggle ->
                             ToggleSettingRow(
                                 item = toggle,
                                 onRequestToggle = { nextOn ->
+                                    haptics.click()
                                     if (!toggle.warning.isNullOrBlank()) {
                                         pendingToggle = toggle to nextOn
                                     } else {
@@ -149,13 +175,25 @@ fun SettingsTab(
 
             // 3. Tercihler (ChoiceItem)
             if (choiceItems.isNotEmpty()) {
-                item(key = "hdr_choices") { QcySectionHeader(title = "Tercihler") }
-                item(key = "card_choices") {
-                    QcyCard(contentPadding = PaddingValues(vertical = 4.dp)) {
+                val slot = staggerSlot++
+                item(key = "hdr_choices", contentType = "section_header") {
+                    QcySectionHeader(
+                        title = "Tercihler",
+                        modifier = Modifier.staggeredCardEntry(index = slot),
+                    )
+                }
+                item(key = "card_choices", contentType = "choices_card") {
+                    QcyCard(
+                        modifier = Modifier.staggeredCardEntry(index = slot),
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                    ) {
                         choiceItems.forEachIndexed { index, choice ->
                             ChoiceSettingRow(
                                 item = choice,
-                                onClick = { activeChoice = choice },
+                                onClick = {
+                                    haptics.tick()
+                                    activeChoice = choice
+                                },
                             )
                             if (index < choiceItems.lastIndex) {
                                 QcyRowDivider()
@@ -167,12 +205,19 @@ fun SettingsTab(
 
             // 4. Kulaklığımı bul (FindItem)
             if (findItems.isNotEmpty()) {
-                item(key = "hdr_find") { QcySectionHeader(title = "Kulaklığımı bul") }
+                val slot = staggerSlot++
+                item(key = "hdr_find", contentType = "section_header") {
+                    QcySectionHeader(
+                        title = "Kulaklığımı bul",
+                        modifier = Modifier.staggeredCardEntry(index = slot),
+                    )
+                }
                 items(
                     items = findItems,
                     key = { "find_${it.id}" },
+                    contentType = { "find_card" },
                 ) { find ->
-                    QcyCard {
+                    QcyCard(modifier = Modifier.staggeredCardEntry(index = slot)) {
                         FindBudsControls(
                             item = find,
                             model = device.model,
@@ -188,9 +233,18 @@ fun SettingsTab(
             val hasFallbackFirmware = firmwareItems.isEmpty() &&
                 (device.firmwareLeft != null || device.firmwareRight != null)
             if (renameItems.isNotEmpty() || firmwareItems.isNotEmpty() || hasFallbackFirmware) {
-                item(key = "hdr_device_info") { QcySectionHeader(title = "Cihaz") }
-                item(key = "card_device_info") {
-                    QcyCard(contentPadding = PaddingValues(vertical = 4.dp)) {
+                val slot = staggerSlot++
+                item(key = "hdr_device_info", contentType = "section_header") {
+                    QcySectionHeader(
+                        title = "Cihaz",
+                        modifier = Modifier.staggeredCardEntry(index = slot),
+                    )
+                }
+                item(key = "card_device_info", contentType = "device_info_card") {
+                    QcyCard(
+                        modifier = Modifier.staggeredCardEntry(index = slot),
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                    ) {
                         val totalCount = renameItems.size + firmwareItems.size + (if (hasFallbackFirmware) 1 else 0)
                         var rendered = 0
 
@@ -198,7 +252,10 @@ fun SettingsTab(
                             RenameSettingRow(
                                 item = rename,
                                 fallbackName = device.name,
-                                onClick = { activeRename = rename },
+                                onClick = {
+                                    haptics.tick()
+                                    activeRename = rename
+                                },
                             )
                             rendered++
                             if (rendered < totalCount) QcyRowDivider()
@@ -223,31 +280,43 @@ fun SettingsTab(
                 }
             }
 
-            // 6. Cihaz yönetimi (ActionItem — normal & yıkıcı ayrı belirginlikte)
+            // 6. Cihaz yönetimi (ActionItem)
             if (actionItems.isNotEmpty()) {
-                item(key = "hdr_actions") { QcySectionHeader(title = "Cihaz yönetimi") }
+                val slot = staggerSlot++
+                item(key = "hdr_actions", contentType = "section_header") {
+                    QcySectionHeader(
+                        title = "Cihaz yönetimi",
+                        modifier = Modifier.staggeredCardEntry(index = slot),
+                    )
+                }
                 items(
                     items = actionItems,
                     key = { "act_${it.id}" },
+                    contentType = { "action_card" },
                 ) { actionItem ->
                     ActionItemCard(
                         item = actionItem,
                         onClick = {
+                            if (actionItem.destructive) haptics.emphasis() else haptics.click()
                             if (!actionItem.confirm.isNullOrBlank()) {
                                 pendingAction = actionItem
                             } else {
                                 onAction(PanelAction.RunAction(actionItem.id))
                             }
                         },
+                        modifier = Modifier.staggeredCardEntry(index = slot),
                     )
                 }
             }
 
             // 7. Bağlantıyı kes
-            item(key = "disconnect_section") {
+            item(key = "disconnect_section", contentType = "disconnect_button") {
                 Spacer(Modifier.height(6.dp))
                 OutlinedButton(
-                    onClick = onDisconnect,
+                    onClick = {
+                        haptics.click()
+                        onDisconnect()
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 52.dp),
@@ -336,14 +405,19 @@ fun SettingsTab(
 private fun BalanceControlCard(
     item: BalanceItem,
     onCommit: (Int) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
+    val haptics = rememberQcyHaptics()
     val safeRange = item.range.coerceAtLeast(1)
     var sliderPos by remember(item.id) { mutableFloatStateOf((item.value ?: 0).toFloat()) }
+    var lastHapticStep by remember(item.id) { mutableIntStateOf(item.value ?: 0) }
     var dragging by remember(item.id) { mutableStateOf(false) }
 
     LaunchedEffect(item.value, dragging) {
         if (!dragging) {
-            sliderPos = (item.value ?: 0).toFloat()
+            val v = item.value ?: 0
+            sliderPos = v.toFloat()
+            lastHapticStep = v
         }
     }
 
@@ -355,7 +429,7 @@ private fun BalanceControlCard(
         else -> "Sağ +$currentInt"
     }
 
-    QcyCard {
+    QcyCard(modifier = modifier) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -378,7 +452,9 @@ private fun BalanceControlCard(
             if (currentInt != 0) {
                 TextButton(
                     onClick = {
+                        haptics.confirm()
                         sliderPos = 0f
+                        lastHapticStep = 0
                         onCommit(0)
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
@@ -409,11 +485,17 @@ private fun BalanceControlCard(
             onValueChange = {
                 dragging = true
                 sliderPos = it
+                val step = it.roundToInt().coerceIn(-safeRange, safeRange)
+                if (step != lastHapticStep) {
+                    if (step == 0) haptics.confirm() else haptics.tick()
+                    lastHapticStep = step
+                }
             },
             onValueChangeFinished = {
                 dragging = false
                 val committed = sliderPos.roundToInt().coerceIn(-safeRange, safeRange)
                 sliderPos = committed.toFloat()
+                lastHapticStep = committed
                 onCommit(committed)
             },
             valueRange = -safeRange.toFloat()..safeRange.toFloat(),
@@ -503,6 +585,7 @@ private fun ChoiceSettingRow(
     item: ChoiceItem,
     onClick: () -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
     val selectedLabel = remember(item.selected, item.options) {
         item.options.find { it.value == item.selected }?.label ?: "Seçilmedi"
     }
@@ -511,7 +594,10 @@ private fun ChoiceSettingRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
+            .springPressScale(interaction, pressedScale = 0.985f)
             .clickable(
+                interactionSource = interaction,
+                indication = null,
                 role = Role.Button,
                 onClick = onClick,
             )
@@ -561,11 +647,15 @@ private fun RenameSettingRow(
     fallbackName: String,
     onClick: () -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
+            .springPressScale(interaction, pressedScale = 0.985f)
             .clickable(
+                interactionSource = interaction,
+                indication = null,
                 role = Role.Button,
                 onClick = onClick,
             )
@@ -651,7 +741,9 @@ private fun FirmwareInfoRow(
 private fun ActionItemCard(
     item: ActionItem,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
+    val interaction = remember { MutableInteractionSource() }
     val containerColor = if (item.destructive) {
         MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
     } else {
@@ -669,9 +761,12 @@ private fun ActionItemCard(
     }
 
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
+            .springPressScale(interaction, pressedScale = 0.98f)
             .clickable(
+                interactionSource = interaction,
+                indication = null,
                 role = Role.Button,
                 onClick = onClick,
             ),
