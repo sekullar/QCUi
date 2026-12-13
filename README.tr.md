@@ -17,6 +17,7 @@ QCUi, resmî QCY uygulamasının yerini alır. Kotlin + Jetpack Compose ile yaz�
 - **Pil:** Sol, sağ ve kutu, şarj durumuyla birlikte. Bağlanmadan önce de BLE yayınından okunur.
 - **Modelin desteklediği diğer her şey:** Oyun / düşük gecikme modu, LDAC, çift cihaz, kulak algılama, uyku modu, otomatik kapanma, bekleme, uyarı sesi dili ve seviyesi, kanal dengesi, yeniden adlandırma, fabrika ayarları…
 - **Kulaklığımı bul:** Sol ya da sağ kulaklıkta ses çalar.
+- **Ana ekran widget'ları:** pil (sol / sağ / kutu; BLE yayınından okunur, bağlantı gerekmez) ve tek dokunuşla gürültü kontrolü (ANC / şeffaf / kapalı).
 - Son kullanılan kulaklığa **otomatik yeniden bağlanır**.
 - Sisteme uyan açık / koyu tema ve yaylı (spring) animasyonlar.
 

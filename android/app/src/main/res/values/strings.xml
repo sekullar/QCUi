@@ -1,1 +1,7 @@
-<resources><string name="app_name">QCUi</string></resources>
+<resources>
+    <string name="app_name">QCUi</string>
+    <string name="widget_battery_label">Kulaklık pili</string>
+    <string name="widget_battery_desc">Sol, sağ ve kutu pili, şarj durumu</string>
+    <string name="widget_anc_label">Gürültü kontrolü</string>
+    <string name="widget_anc_desc">ANC / şeffaf / kapalı arasında tek dokunuşla geçiş</string>
+</resources>

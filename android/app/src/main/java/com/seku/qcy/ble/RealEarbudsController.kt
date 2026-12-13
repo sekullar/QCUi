@@ -154,6 +154,21 @@ class RealEarbudsController(context: Context) : EarbudsController {
         _state.update { it.copy(status = ConnectionStatus.Disconnected, device = null, lastDevice = null) }
     }
 
+    /**
+     * Arka planda kimse kullanmıyorken GATT'ı bırakır; kayıtlı cihaz unutulmaz
+     * (uygulama açılınca Idle → tarama → otomatik bağlanma).
+     */
+    fun releaseQuietly() {
+        if (session == null && _state.value.status != ConnectionStatus.Connecting) return
+        Log.i(TAG, "boşta, bağlantı bırakılıyor")
+        scanner.stop()
+        teardown()
+        _state.update { it.copy(status = ConnectionStatus.Idle, device = null, busy = false) }
+    }
+
+    /** Kayıtlı (son bağlanılan) cihazın adresi. */
+    fun savedDeviceId(): String? = prefs.getString(KEY_LAST, null)
+
     private fun teardown() {
         ring.stop()
         sessionJobs.forEach { it.cancel() }; sessionJobs.clear()

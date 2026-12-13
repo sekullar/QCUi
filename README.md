@@ -17,6 +17,7 @@ QCUi replaces the official QCY app with a lightweight Kotlin + Jetpack Compose c
 - **Battery**: left, right and case, with charging state (also read from BLE advertisements before connecting)
 - **Everything else the model supports**: game / low-latency mode, LDAC, dual-device connection, in-ear detection, sleep mode, auto power-off, standby, prompt language and volume, channel balance, rename, factory reset, …
 - **Find my earbuds**: plays a tone routed to the left or right earbud
+- **Home screen widgets**: battery (left / right / case, read from BLE advertisements, no connection needed) and one-tap noise control (ANC / transparency / off)
 - **Auto-reconnect** to the last used earbuds
 - Light / dark theme following the system, with spring-based motion
 

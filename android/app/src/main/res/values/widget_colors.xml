@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="w_bg">#FFF7FAFB</color>
+    <color name="w_surface">#FFE6EEF1</color>
+    <color name="w_on">#FF0F1A20</color>
+    <color name="w_muted">#FF5A6B75</color>
+    <color name="w_primary">#FF0A6C74</color>
+    <color name="w_on_primary">#FFFFFFFF</color>
+    <color name="w_charge">#FFC56B14</color>
+    <color name="w_low">#FFC62828</color>
+</resources>

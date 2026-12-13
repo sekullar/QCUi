@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:gravity="center_vertical"
+    android:background="@drawable/widget_bg" android:padding="14dp">
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical">
+        <TextView android:id="@+id/bat_name" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:textSize="13sp" android:textStyle="bold"
+            android:textColor="@color/w_on" android:maxLines="1" android:ellipsize="end" android:text="QCUi"/>
+        <TextView android:id="@+id/bat_time" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:textSize="11sp" android:textColor="@color/w_muted" android:maxLines="1"/>
+    </LinearLayout>
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="10dp" android:orientation="horizontal">
+        <LinearLayout android:id="@+id/bat_col_l" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:orientation="vertical" android:paddingHorizontal="4dp">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:gravity="center_vertical">
+                <ImageView android:id="@+id/bat_icon_l" android:layout_width="18dp" android:layout_height="18dp"
+                    android:src="@drawable/ic_w_earbud_left" android:importantForAccessibility="no"/>
+                <TextView android:id="@+id/bat_pct_l" android:layout_width="0dp" android:layout_height="wrap_content"
+                    android:layout_weight="1" android:layout_marginStart="4dp" android:textSize="17sp"
+                    android:textStyle="bold" android:fontFeatureSettings="tnum" android:textColor="@color/w_on"
+                    android:maxLines="1" android:text="–"/>
+                <ImageView android:id="@+id/bat_bolt_l" android:layout_width="14dp" android:layout_height="14dp"
+                    android:src="@drawable/ic_w_bolt" android:visibility="gone" android:importantForAccessibility="no"/>
+            </LinearLayout>
+            <ProgressBar android:id="@+id/bat_bar_l" style="@android:style/Widget.ProgressBar.Horizontal"
+                android:layout_width="match_parent" android:layout_height="6dp" android:layout_marginTop="6dp"
+                android:max="100" android:progress="0" android:progressDrawable="@drawable/widget_progress"/>
+        </LinearLayout>
+        <LinearLayout android:id="@+id/bat_col_r" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:orientation="vertical" android:paddingHorizontal="4dp">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:gravity="center_vertical">
+                <ImageView android:id="@+id/bat_icon_r" android:layout_width="18dp" android:layout_height="18dp"
+                    android:src="@drawable/ic_w_earbud_right" android:importantForAccessibility="no"/>
+                <TextView android:id="@+id/bat_pct_r" android:layout_width="0dp" android:layout_height="wrap_content"
+                    android:layout_weight="1" android:layout_marginStart="4dp" android:textSize="17sp"
+                    android:textStyle="bold" android:fontFeatureSettings="tnum" android:textColor="@color/w_on"
+                    android:maxLines="1" android:text="–"/>
+                <ImageView android:id="@+id/bat_bolt_r" android:layout_width="14dp" android:layout_height="14dp"
+                    android:src="@drawable/ic_w_bolt" android:visibility="gone" android:importantForAccessibility="no"/>
+            </LinearLayout>
+            <ProgressBar android:id="@+id/bat_bar_r" style="@android:style/Widget.ProgressBar.Horizontal"
+                android:layout_width="match_parent" android:layout_height="6dp" android:layout_marginTop="6dp"
+                android:max="100" android:progress="0" android:progressDrawable="@drawable/widget_progress"/>
+        </LinearLayout>
+        <LinearLayout android:id="@+id/bat_col_c" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:orientation="vertical" android:paddingHorizontal="4dp">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:gravity="center_vertical">
+                <ImageView android:id="@+id/bat_icon_c" android:layout_width="18dp" android:layout_height="18dp"
+                    android:src="@drawable/ic_w_case" android:importantForAccessibility="no"/>
+                <TextView android:id="@+id/bat_pct_c" android:layout_width="0dp" android:layout_height="wrap_content"
+                    android:layout_weight="1" android:layout_marginStart="4dp" android:textSize="17sp"
+                    android:textStyle="bold" android:fontFeatureSettings="tnum" android:textColor="@color/w_on"
+                    android:maxLines="1" android:text="–"/>
+                <ImageView android:id="@+id/bat_bolt_c" android:layout_width="14dp" android:layout_height="14dp"
+                    android:src="@drawable/ic_w_bolt" android:visibility="gone" android:importantForAccessibility="no"/>
+            </LinearLayout>
+            <ProgressBar android:id="@+id/bat_bar_c" style="@android:style/Widget.ProgressBar.Horizontal"
+                android:layout_width="match_parent" android:layout_height="6dp" android:layout_marginTop="6dp"
+                android:max="100" android:progress="0" android:progressDrawable="@drawable/widget_progress"/>
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>
